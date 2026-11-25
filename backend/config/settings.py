@@ -201,3 +201,30 @@ SECURE_HSTS_SECONDS = config(
 )
 SECURE_HSTS_INCLUDE_SUBDOMAINS = True
 SECURE_HSTS_PRELOAD = True
+
+RAZORPAY_TEST_MODE = config(
+    "RAZORPAY_TEST_MODE",
+    default=True,
+    cast=bool,
+)
+
+RAZORPAY_KEY_ID = config(
+    "RAZORPAY_KEY_ID",
+    default="",
+)
+
+RAZORPAY_KEY_SECRET = config(
+    "RAZORPAY_KEY_SECRET",
+    default="",
+)
+
+RAZORPAY_WEBHOOK_SECRET = config(
+    "RAZORPAY_WEBHOOK_SECRET",
+    default="",
+)
+
+BOOKING_PAYMENT_HOLD_MINUTES = config(
+    "BOOKING_PAYMENT_HOLD_MINUTES",
+    default=30,
+    cast=int,
+)

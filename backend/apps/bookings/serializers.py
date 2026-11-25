@@ -1,7 +1,13 @@
 
 from datetime import date
+from decimal import Decimal, ROUND_HALF_UP
+
+from django.db.models import Q, Sum
+from django.utils import timezone
+
 from rest_framework import serializers
-from .models import Booking
+
+from .models import Booking, Notification, Payment
 
 
 class BookingSerializer(serializers.ModelSerializer):
@@ -32,6 +38,8 @@ class BookingSerializer(serializers.ModelSerializer):
         allow_blank=True
     )
 
+    latest_payment_status = serializers.SerializerMethodField()
+
     class Meta:
         model = Booking
         fields = [
@@ -46,66 +54,227 @@ class BookingSerializer(serializers.ModelSerializer):
             "check_in",
             "check_out",
             "guests",
+            "room_count",
+            "total_amount",
+            "advance_amount",
+            "balance_amount",
+            "latest_payment_status",
             "customer_note",
             "status",
-            "created_at"
+            "hold_expires_at",
+            "created_at",
         ]
+
         read_only_fields = [
+            "id",
             "status",
+            "hold_expires_at",
             "created_at",
             "customer_name",
             "customer_email",
-            "customer_phone"
+            "customer_phone",
+            "hotel_name",
+            "room_name",
+            "total_amount",
+            "advance_amount",
+            "balance_amount",
+            "latest_payment_status",
         ]
 
-    def validate(self, data):
-        check_in = data.get("check_in")
-        check_out = data.get("check_out")
+    def get_latest_payment_status(self, obj):
+        payment = obj.payments.order_by("-created_at").only(
+            "status"
+        ).first()
 
-        if check_in and check_out and check_out <= check_in:
-            raise serializers.ValidationError(
-                "Check-out must be after check-in."
-            )
+        return payment.status if payment else None
 
-        if check_in and check_in < date.today():
-            raise serializers.ValidationError(
-                "Check-in cannot be in the past."
-            )
+    def validate(self, attrs):
+        instance = self.instance
 
-        guests = data.get(
-            "guests",
-            self.instance.guests if self.instance else 1
+        check_in = attrs.get(
+            "check_in",
+            instance.check_in if instance else None
         )
+
+        check_out = attrs.get(
+            "check_out",
+            instance.check_out if instance else None
+        )
+
+        guests = attrs.get(
+            "guests",
+            instance.guests if instance else 1
+        )
+
+        room_count = attrs.get(
+            "room_count",
+            instance.room_count if instance else 1
+        )
+
+        room = attrs.get(
+            "room",
+            instance.room if instance else None
+        )
+
+        hotel = attrs.get(
+            "hotel",
+            instance.hotel if instance else None
+        )
+
+        if check_in and check_out:
+            if check_out <= check_in:
+                raise serializers.ValidationError({
+                    "check_out": "Check-out must be after check-in."
+                })
+
+            if not instance and check_in < date.today():
+                raise serializers.ValidationError({
+                    "check_in": "Check-in cannot be in the past."
+                })
 
         if guests < 1:
-            raise serializers.ValidationError(
-                "At least one guest is required."
+            raise serializers.ValidationError({
+                "guests": "At least one guest is required."
+            })
+
+        if room_count < 1:
+            raise serializers.ValidationError({
+                "room_count": "At least one room is required."
+            })
+
+        if not room:
+            raise serializers.ValidationError({
+                "room": "Please select a room."
+            })
+
+        if not hotel:
+            raise serializers.ValidationError({
+                "hotel": "Please select a hotel."
+            })
+
+        if room.hotel_id != hotel.id:
+            raise serializers.ValidationError({
+                "room": "The selected room does not belong to this hotel."
+            })
+
+        if not room.is_active:
+            raise serializers.ValidationError({
+                "room": "This room is currently unavailable."
+            })
+
+        maximum_guests = room.max_guests * room_count
+
+        if guests > maximum_guests:
+            raise serializers.ValidationError({
+                "guests": (
+                    f"These rooms allow a maximum of "
+                    f"{maximum_guests} guests."
+                )
+            })
+
+        if room_count > room.total_rooms:
+            raise serializers.ValidationError({
+                "room_count": (
+                    f"Only {room.total_rooms} rooms of this type exist."
+                )
+            })
+
+        if check_in and check_out:
+            now = timezone.now()
+
+            overlapping = Booking.objects.filter(
+                room=room,
+                check_in__lt=check_out,
+                check_out__gt=check_in
+            ).filter(
+                Q(status="confirmed") |
+                Q(
+                    status="awaiting_payment",
+                    hold_expires_at__gt=now
+                )
             )
 
-        room = data.get(
-            "room",
-            self.instance.room if self.instance else None
+            if instance:
+                overlapping = overlapping.exclude(pk=instance.pk)
+
+            reserved = overlapping.aggregate(
+                total=Sum("room_count")
+            )["total"] or 0
+
+            available = room.total_rooms - reserved
+
+            booking_status = (
+                instance.status if instance else "pending"
+            )
+
+            if (
+                booking_status in ["awaiting_payment", "confirmed"]
+                and room_count > available
+            ):
+                raise serializers.ValidationError({
+                    "room_count": (
+                        f"Only {max(available, 0)} rooms are available "
+                        "for these dates."
+                    )
+                })
+
+        return attrs
+
+    def create(self, validated_data):
+        room = validated_data["room"]
+        check_in = validated_data["check_in"]
+        check_out = validated_data["check_out"]
+
+        room_count = validated_data.get("room_count", 1)
+
+        nights = (check_out - check_in).days
+        nightly_price = Decimal(str(room.price_per_night))
+
+        total_amount = (
+            nightly_price * nights * room_count
+        ).quantize(
+            Decimal("0.01"),
+            rounding=ROUND_HALF_UP
         )
 
-        hotel = data.get(
-            "hotel",
-            self.instance.hotel if self.instance else None
+        advance_amount = (
+            total_amount * Decimal("0.50")
+        ).quantize(
+            Decimal("0.01"),
+            rounding=ROUND_HALF_UP
         )
 
-        if room:
-            if not room.is_active:
-                raise serializers.ValidationError(
-                    {"room": "This room is currently unavailable."}
-                )
+        validated_data["total_amount"] = total_amount
+        validated_data["advance_amount"] = advance_amount
+        validated_data["balance_amount"] = (
+            total_amount - advance_amount
+        )
 
-            if hotel and room.hotel_id != hotel.id:
-                raise serializers.ValidationError(
-                    {"room": "This room does not belong to the selected hotel."}
-                )
+        return super().create(validated_data)
 
-            if guests > room.max_guests:
-                raise serializers.ValidationError(
-                    {"guests": f"This room allows a maximum of {room.max_guests} guests."}
-                )
 
-        return data
+class NotificationSerializer(serializers.ModelSerializer):
+    booking_id = serializers.IntegerField(
+        source="booking.id",
+        read_only=True
+    )
+
+    hotel_name = serializers.CharField(
+        source="booking.hotel.name",
+        read_only=True
+    )
+
+    class Meta:
+        model = Notification
+        fields = [
+            "id",
+            "booking_id",
+            "hotel_name",
+            "notification_type",
+            "title",
+            "message",
+            "is_read",
+            "created_at",
+        ]
+
+        read_only_fields = fields

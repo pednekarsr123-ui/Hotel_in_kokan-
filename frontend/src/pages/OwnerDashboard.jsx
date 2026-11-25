@@ -1,10 +1,28 @@
-
+﻿
 import React, { useEffect, useState } from "react";
 import { api } from "../services/api";
 import "./OwnerDashboard.css";
+import NotificationCenter from "../components/NotificationCenter";
+
+function formatDateTime(value) {
+  if (!value) return "Not applicable";
+
+  return new Date(value).toLocaleString("en-IN", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+}
+
+function formatCurrency(value) {
+  return Number(value || 0).toLocaleString("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
 
 export default function OwnerDashboard() {
   const [user, setUser] = useState(null);
+  const [hotels, setHotels] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -14,31 +32,38 @@ export default function OwnerDashboard() {
   const [loggingOut, setLoggingOut] = useState(false);
   const [filter, setFilter] = useState("all");
 
-  async function loadBookings() {
-    const bookingData = await api.getBookings();
+  async function loadDashboard() {
+    const [dashboardData, bookingData] = await Promise.all([
+      api.getOwnerDashboard(),
+      api.getOwnerBookings(),
+    ]);
+
+    setHotels(dashboardData.hotels || []);
     setBookings(bookingData.results || bookingData);
   }
 
   useEffect(() => {
-    async function loadDashboard() {
+    async function initialize() {
       try {
         const currentUser = await api.getCurrentUser();
 
-        if (!currentUser.is_staff) {
-          window.location.hash = "dashboard";
+        if (!currentUser.is_owner && !currentUser.is_admin) {
+          window.location.hash = "owner-login";
           return;
         }
 
         setUser(currentUser);
-        await loadBookings();
+        await loadDashboard();
       } catch (err) {
-        setError(err.message || "Unable to load owner dashboard.");
+        setError(
+          err.message || "Unable to load owner dashboard."
+        );
       } finally {
         setLoading(false);
       }
     }
 
-    loadDashboard();
+    initialize();
   }, []);
 
   async function handleRefresh() {
@@ -47,10 +72,10 @@ export default function OwnerDashboard() {
     setMessage("");
 
     try {
-      await loadBookings();
-      setMessage("Bookings updated successfully.");
+      await loadDashboard();
+      setMessage("Dashboard updated successfully.");
     } catch (err) {
-      setError(err.message || "Unable to refresh bookings.");
+      setError(err.message || "Unable to refresh dashboard.");
     } finally {
       setRefreshing(false);
     }
@@ -62,19 +87,29 @@ export default function OwnerDashboard() {
     setMessage("");
 
     try {
-      if (action === "confirm") {
-        await api.confirmBooking(id);
-        setMessage(`Booking #${id} confirmed successfully.`);
-      } else {
+      if (action === "reject") {
+        if (!window.confirm(`Reject booking request #${id}?`)) {
+          return;
+        }
+
+        await api.rejectBooking(id);
+        setMessage(`Booking request #${id} rejected.`);
+      } else if (action === "cancel") {
         if (!window.confirm(`Cancel booking #${id}?`)) {
           return;
         }
 
         await api.cancelBooking(id);
-        setMessage(`Booking #${id} cancelled successfully.`);
+        setMessage(`Booking #${id} cancelled.`);
+      } else {
+        await api.approveBooking(id);
+
+        setMessage(
+          `Booking #${id} approved. The customer now has a temporary payment hold.`
+        );
       }
 
-      await loadBookings();
+      await loadDashboard();
     } catch (err) {
       setError(err.message || "Unable to update booking.");
     } finally {
@@ -84,7 +119,6 @@ export default function OwnerDashboard() {
 
   async function handleLogout() {
     setLoggingOut(true);
-    setError("");
 
     try {
       await api.logout();
@@ -96,19 +130,30 @@ export default function OwnerDashboard() {
   }
 
   const total = bookings.length;
-  const pending = bookings.filter(b => b.status === "pending").length;
-  const confirmed = bookings.filter(b => b.status === "confirmed").length;
-  const cancelled = bookings.filter(b => b.status === "cancelled").length;
+
+  const countStatus = (value) =>
+    bookings.filter(
+      (booking) => booking.status === value
+    ).length;
+
+  const pending = countStatus("pending");
+  const awaitingPayment = countStatus("awaiting_payment");
+  const confirmed = countStatus("confirmed");
+  const rejected = countStatus("rejected");
+  const cancelled = countStatus("cancelled");
+  const expired = countStatus("expired");
 
   const filteredBookings =
     filter === "all"
       ? bookings
-      : bookings.filter(b => b.status === filter);
+      : bookings.filter(
+          (booking) => booking.status === filter
+        );
 
   if (loading) {
     return (
       <main className="owner-loading">
-        <div className="owner-loader"></div>
+        <div className="owner-loader" />
         <p>Preparing your management dashboard...</p>
       </main>
     );
@@ -118,10 +163,15 @@ export default function OwnerDashboard() {
     return (
       <main className="owner-loading">
         <div className="owner-access-card">
-          <div className="owner-access-icon">✦</div>
           <h2>Owner Access Required</h2>
-          <p>{error || "Please sign in with an authorized owner account."}</p>
-          <a href="#owner-login" className="owner-primary-button">
+          <p>
+            {error || "Please sign in with an authorized account."}
+          </p>
+
+          <a
+            href="#owner-login"
+            className="owner-primary-button"
+          >
             Owner Login
           </a>
         </div>
@@ -129,10 +179,19 @@ export default function OwnerDashboard() {
     );
   }
 
+  const filters = [
+    ["all", "All Bookings", total],
+    ["pending", "Pending Review", pending],
+    ["awaiting_payment", "Awaiting Payment", awaitingPayment],
+    ["confirmed", "Confirmed", confirmed],
+    ["rejected", "Rejected", rejected],
+    ["cancelled", "Cancelled", cancelled],
+    ["expired", "Expired", expired],
+  ];
+
   return (
     <main className="owner-page">
       <div className="owner-container">
-
         <header className="owner-header">
           <a href="#home" className="owner-brand">
             HOTEL <span>IN KONKAN</span>
@@ -144,9 +203,12 @@ export default function OwnerDashboard() {
               <div className="owner-avatar">
                 {user.username?.charAt(0).toUpperCase()}
               </div>
+
               <div>
                 <strong>{user.username}</strong>
-                <span>Administrator</span>
+                <span>
+                  {user.is_admin ? "Administrator" : "Hotel Owner"}
+                </span>
               </div>
             </div>
 
@@ -156,88 +218,72 @@ export default function OwnerDashboard() {
               disabled={loggingOut}
             >
               {loggingOut ? "Logging out..." : "Logout"}
-              <span>↗</span>
             </button>
           </div>
         </header>
 
         <section className="owner-welcome">
           <div>
-            <p className="owner-eyebrow">OVERVIEW / MANAGEMENT</p>
+            <p className="owner-eyebrow">
+              OVERVIEW / MANAGEMENT
+            </p>
+
             <h1>
               Welcome back, <i>{user.username}.</i>
             </h1>
+
             <p className="owner-welcome-description">
-              Here's what's happening with your hotel reservations.
+              Manage your assigned hotel operations and reservations.
             </p>
           </div>
 
           <div className="owner-date">
-            <span>YOUR MANAGEMENT PANEL</span>
-            <strong>Hotel Operations</strong>
-            <small>Reservations & Guest Management</small>
+            <span>MANAGEMENT PANEL</span>
+            <strong>{hotels.length} Hotel(s)</strong>
+            <small>Hotel operations and guest management</small>
           </div>
         </section>
 
         {error && (
           <div className="owner-alert owner-alert-error">
-            <span>!</span>
             {error}
           </div>
         )}
 
         {message && (
           <div className="owner-alert owner-alert-success">
-            <span>✓</span>
             {message}
           </div>
         )}
 
+        <NotificationCenter />
+
         <section className="owner-stats">
-          <article className="owner-stat-card owner-stat-total">
-            <div className="owner-stat-top">
-              <span>TOTAL BOOKINGS</span>
-              <div className="owner-stat-icon">▤</div>
-            </div>
-            <strong>{total}</strong>
-            <p>All reservations</p>
-          </article>
+          {[
+            ["TOTAL BOOKINGS", total, "All reservations"],
+            ["PENDING REVIEW", pending, "Waiting for your decision"],
+            ["AWAITING PAYMENT", awaitingPayment, "Temporary room holds"],
+            ["CONFIRMED", confirmed, "Payment confirmation stage"],
+          ].map(([label, value, description]) => (
+            <article className="owner-stat-card" key={label}>
+              <div className="owner-stat-top">
+                <span>{label}</span>
+              </div>
 
-          <article className="owner-stat-card owner-stat-pending">
-            <div className="owner-stat-top">
-              <span>PENDING</span>
-              <div className="owner-stat-icon">◷</div>
-            </div>
-            <strong>{pending}</strong>
-            <p>Awaiting confirmation</p>
-          </article>
-
-          <article className="owner-stat-card owner-stat-confirmed">
-            <div className="owner-stat-top">
-              <span>CONFIRMED</span>
-              <div className="owner-stat-icon">✓</div>
-            </div>
-            <strong>{confirmed}</strong>
-            <p>Confirmed reservations</p>
-          </article>
-
-          <article className="owner-stat-card owner-stat-cancelled">
-            <div className="owner-stat-top">
-              <span>CANCELLED</span>
-              <div className="owner-stat-icon">×</div>
-            </div>
-            <strong>{cancelled}</strong>
-            <p>Cancelled reservations</p>
-          </article>
+              <strong>{value}</strong>
+              <p>{description}</p>
+            </article>
+          ))}
         </section>
 
         <section className="owner-bookings-section">
           <div className="owner-section-heading">
             <div>
-              <p className="owner-eyebrow">GUEST SERVICES</p>
-              <h2>Reservation Management</h2>
+              <p className="owner-eyebrow">YOUR PROPERTIES</p>
+              <h2>Hotel Management</h2>
+
               <p className="owner-section-description">
-                Review guest information and manage hotel reservations.
+                Only hotels assigned to your account appear here.
               </p>
             </div>
 
@@ -246,21 +292,115 @@ export default function OwnerDashboard() {
               onClick={handleRefresh}
               disabled={refreshing}
             >
-              <span>{refreshing ? "↻" : "⟳"}</span>
               {refreshing ? "Refreshing..." : "Refresh"}
             </button>
           </div>
 
+          <div className="owner-booking-list">
+            {hotels.map((hotel) => (
+              <article
+                className="owner-booking-card"
+                key={hotel.id}
+              >
+                <div className="owner-booking-top">
+                  <div>
+                    <span className="owner-booking-number">
+                      HOTEL #{hotel.id}
+                    </span>
+
+                    <h3>{hotel.name}</h3>
+                    <p>{hotel.location}</p>
+                  </div>
+
+                  <span
+                    className={`owner-status ${
+                      hotel.is_active ? "confirmed" : "cancelled"
+                    }`}
+                  >
+                    {hotel.is_active ? "Active" : "Inactive"}
+                  </span>
+                </div>
+
+                <div className="owner-card-divider" />
+
+                <div className="owner-booking-details">
+                  <div>
+                    <span>ROOM TYPES</span>
+                    <strong>{hotel.rooms?.length || 0}</strong>
+                  </div>
+
+                  <div>
+                    <span>BOOKINGS</span>
+                    <strong>
+                      {hotel.statistics?.total_bookings || 0}
+                    </strong>
+                  </div>
+
+                  <div>
+                    <span>PENDING</span>
+                    <strong>
+                      {hotel.statistics?.pending || 0}
+                    </strong>
+                  </div>
+
+                  <div>
+                    <span>CONFIRMED</span>
+                    <strong>
+                      {hotel.statistics?.confirmed || 0}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="owner-note">
+                  <span>ROOM INVENTORY</span>
+
+                  {hotel.rooms?.length ? (
+                    hotel.rooms.map((room) => (
+                      <p key={room.id}>
+                        {room.name} — {room.total_rooms} room(s)
+                      </p>
+                    ))
+                  ) : (
+                    <p>No rooms registered.</p>
+                  )}
+                </div>
+              </article>
+            ))}
+
+            {hotels.length === 0 && (
+              <div className="owner-empty">
+                <h3>No hotel assigned</h3>
+                <p>
+                  Your account currently has no assigned hotel.
+                  Contact the administrator for access.
+                </p>
+              </div>
+            )}
+          </div>
+        </section>
+
+        <section className="owner-bookings-section">
+          <div className="owner-section-heading">
+            <div>
+              <p className="owner-eyebrow">GUEST SERVICES</p>
+              <h2>Reservation Management</h2>
+
+              <p className="owner-section-description">
+                Approve or reject requests. Approved bookings receive
+                a temporary payment hold.
+              </p>
+            </div>
+          </div>
+
           <div className="owner-filter-bar">
-            {[
-              ["all", "All Bookings", total],
-              ["pending", "Pending", pending],
-              ["confirmed", "Confirmed", confirmed],
-              ["cancelled", "Cancelled", cancelled],
-            ].map(([value, label, count]) => (
+            {filters.map(([value, label, count]) => (
               <button
                 key={value}
-                className={filter === value ? "owner-filter active" : "owner-filter"}
+                className={
+                  filter === value
+                    ? "owner-filter active"
+                    : "owner-filter"
+                }
                 onClick={() => setFilter(value)}
               >
                 {label}
@@ -271,39 +411,37 @@ export default function OwnerDashboard() {
 
           {filteredBookings.length === 0 ? (
             <div className="owner-empty">
-              <div className="owner-empty-icon">▤</div>
               <h3>No reservations found</h3>
               <p>
-                {bookings.length === 0
-                  ? "New customer reservations will appear here."
-                  : "There are no bookings in this category."}
+                Reservations for your assigned hotels will appear here.
               </p>
             </div>
           ) : (
             <div className="owner-booking-list">
-              {filteredBookings.map(booking => (
-                <article className="owner-booking-card" key={booking.id}>
-
+              {filteredBookings.map((booking) => (
+                <article
+                  className="owner-booking-card"
+                  key={booking.id}
+                >
                   <div className="owner-booking-top">
                     <div>
                       <span className="owner-booking-number">
                         RESERVATION #{booking.id}
                       </span>
-                      <h3>{booking.hotel_name || "Hotel Reservation"}</h3>
-                      {booking.room_name && (
-                        <p className="owner-room-name">
-                          {booking.room_name}
-                        </p>
-                      )}
+
+                      <h3>{booking.hotel_name}</h3>
+
+                      <p className="owner-room-name">
+                        {booking.room_name || "Room not specified"}
+                      </p>
                     </div>
 
                     <span className={`owner-status ${booking.status}`}>
-                      <span></span>
-                      {booking.status}
+                      {booking.status.replaceAll("_", " ")}
                     </span>
                   </div>
 
-                  <div className="owner-card-divider"></div>
+                  <div className="owner-card-divider" />
 
                   <div className="owner-booking-content">
                     <div className="owner-customer">
@@ -311,11 +449,11 @@ export default function OwnerDashboard() {
                         GUEST INFORMATION
                       </span>
 
-                      <h4>{booking.customer_name || "Not provided"}</h4>
+                      <h4>{booking.customer_name}</h4>
 
                       <p>
                         <span>Email</span>
-                        {booking.customer_email || "Not provided"}
+                        {booking.customer_email}
                       </p>
 
                       <p>
@@ -327,20 +465,58 @@ export default function OwnerDashboard() {
                     <div className="owner-booking-details">
                       <div>
                         <span>CHECK-IN</span>
-                        <strong>{booking.check_in || "—"}</strong>
+                        <strong>{booking.check_in}</strong>
                       </div>
 
                       <div>
                         <span>CHECK-OUT</span>
-                        <strong>{booking.check_out || "—"}</strong>
+                        <strong>{booking.check_out}</strong>
                       </div>
 
                       <div>
                         <span>GUESTS</span>
-                        <strong>{booking.guests ?? "—"}</strong>
+                        <strong>{booking.guests}</strong>
+                      </div>
+
+                      <div>
+                        <span>ROOMS</span>
+                        <strong>{booking.room_count || 1}</strong>
                       </div>
                     </div>
                   </div>
+
+                  {Number(booking.total_amount) > 0 && (
+                    <div className="owner-note">
+                      <span>BOOKING PRICE SUMMARY</span>
+
+                      <p>
+                        Total amount: ₹
+                        {formatCurrency(booking.total_amount)}
+                      </p>
+
+                      <p>
+                        50% advance: ₹
+                        {formatCurrency(booking.advance_amount)}
+                      </p>
+
+                      <p>
+                        Remaining balance: ₹
+                        {formatCurrency(booking.balance_amount)}
+                      </p>
+
+                      <p>
+                        Payment status:{" "}
+                        {booking.latest_payment_status || "Not paid"}
+                      </p>
+                    </div>
+                  )}
+
+                  {booking.hold_expires_at && (
+                    <div className="owner-note">
+                      <span>PAYMENT HOLD DEADLINE</span>
+                      <p>{formatDateTime(booking.hold_expires_at)}</p>
+                    </div>
+                  )}
 
                   {booking.customer_note && (
                     <div className="owner-note">
@@ -353,24 +529,41 @@ export default function OwnerDashboard() {
                     <div className="owner-actions">
                       <button
                         className="owner-confirm"
-                        onClick={() => handleBookingAction(booking.id, "confirm")}
+                        onClick={() =>
+                          handleBookingAction(booking.id, "approve")
+                        }
                         disabled={processingId === booking.id}
                       >
                         {processingId === booking.id
                           ? "Processing..."
-                          : "✓ Confirm Reservation"}
+                          : "Approve & Request Payment"}
                       </button>
 
                       <button
                         className="owner-cancel"
-                        onClick={() => handleBookingAction(booking.id, "cancel")}
+                        onClick={() =>
+                          handleBookingAction(booking.id, "reject")
+                        }
                         disabled={processingId === booking.id}
                       >
-                        Cancel Reservation
+                        Reject Request
                       </button>
                     </div>
                   )}
 
+                  {booking.status === "awaiting_payment" && (
+                    <div className="owner-actions">
+                      <button
+                        className="owner-cancel"
+                        onClick={() =>
+                          handleBookingAction(booking.id, "cancel")
+                        }
+                        disabled={processingId === booking.id}
+                      >
+                        Cancel Payment Hold
+                      </button>
+                    </div>
+                  )}
                 </article>
               ))}
             </div>
@@ -379,13 +572,15 @@ export default function OwnerDashboard() {
 
         <footer className="owner-footer">
           <div>
-            <strong>HOTEL <span>IN KONKAN</span></strong>
+            <strong>
+              HOTEL <span>IN KONKAN</span>
+            </strong>
+
             <p>Premium Hospitality Management</p>
           </div>
 
-          <a href="#home">Back to Website ↗</a>
+          <a href="#home">Back to Website</a>
         </footer>
-
       </div>
     </main>
   );

@@ -1,8 +1,17 @@
 
+from django.conf import settings
+from django.core.validators import MinValueValidator
 from django.db import models
 
 
 class Hotel(models.Model):
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="owned_hotels",
+    )
     name = models.CharField(max_length=180)
     slug = models.SlugField(unique=True)
     location = models.CharField(max_length=180)
@@ -39,6 +48,10 @@ class Room(models.Model):
         decimal_places=2
     )
     max_guests = models.PositiveSmallIntegerField(default=2)
+    total_rooms = models.PositiveIntegerField(
+        default=1,
+        validators=[MinValueValidator(1)]
+    )
     image_url = models.URLField(blank=True)
     amenities = models.JSONField(default=list, blank=True)
     is_active = models.BooleanField(default=True)

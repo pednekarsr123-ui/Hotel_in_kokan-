@@ -21,13 +21,14 @@ class RoomInline(admin.StackedInline):
 class HotelAdmin(admin.ModelAdmin):
     list_display = (
         "name",
+        "owner",
         "location",
         "price_per_night",
         "is_featured",
         "is_active"
     )
-    list_filter = ("is_active", "is_featured")
-    search_fields = ("name", "location")
+    list_filter = ("is_active", "is_featured", "owner")
+    search_fields = ("name", "location", "owner__username")
     prepopulated_fields = {"slug": ("name",)}
     inlines = [RoomInline]
 

@@ -40,9 +40,11 @@ export default function OwnerLogin() {
 
       const user = await api.getCurrentUser();
 
-      if (!user.is_staff) {
+      if (!user.is_owner && !user.is_admin) {
         await api.logout();
-        setError("Access denied. This account is not an owner account.");
+        setError(
+          "This account has no assigned hotel. Please contact the administrator."
+        );
         return;
       }
 
@@ -75,7 +77,7 @@ export default function OwnerLogin() {
         </h1>
 
         <p className="owner-login-description">
-          Sign in to manage reservations, customers and hotel operations.
+          Sign in to manage your hotel's reservations and operations.
         </p>
 
         {error && (

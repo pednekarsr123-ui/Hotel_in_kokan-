@@ -23,7 +23,9 @@ function calculateNights(checkIn, checkOut) {
 }
 
 function getBookingParams() {
-  return new URLSearchParams(window.location.hash.split("?")[1] || "");
+  return new URLSearchParams(
+    window.location.hash.split("?")[1] || ""
+  );
 }
 
 export default function Booking() {
@@ -35,10 +37,13 @@ export default function Booking() {
     check_in: "",
     check_out: "",
     guests: 1,
+    room_count: 1,
     customer_note: "",
   });
 
   const [loading, setLoading] = useState(false);
+  const [availabilityLoading, setAvailabilityLoading] = useState(false);
+  const [availability, setAvailability] = useState(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
@@ -58,38 +63,118 @@ export default function Booking() {
     room => String(room.id) === String(form.room)
   );
 
-  const nights = calculateNights(form.check_in, form.check_out);
+  const nights = calculateNights(
+    form.check_in,
+    form.check_out
+  );
 
   const pricePerNight = selectedRoom
     ? Number(selectedRoom.price_per_night)
     : 0;
 
   const totalPrice = useMemo(
-    () => pricePerNight * nights,
-    [pricePerNight, nights]
+    () => pricePerNight * nights * Number(form.room_count || 1),
+    [pricePerNight, nights, form.room_count]
   );
+
+  const advancePrice = totalPrice * 0.5;
+  const balancePrice = totalPrice - advancePrice;
+
+  useEffect(() => {
+    setAvailability(null);
+
+    if (
+      !form.hotel ||
+      !form.room ||
+      !form.check_in ||
+      !form.check_out ||
+      form.check_in < getToday() ||
+      form.check_out <= form.check_in
+    ) {
+      setAvailabilityLoading(false);
+      return;
+    }
+
+    let active = true;
+
+    setAvailabilityLoading(true);
+
+    const timer = setTimeout(async () => {
+      try {
+        const result = await api.getRoomAvailability({
+          hotel: form.hotel,
+          room: form.room,
+          check_in: form.check_in,
+          check_out: form.check_out,
+          room_count: form.room_count,
+        });
+
+        if (active) {
+          setAvailability(result);
+        }
+      } catch (err) {
+        if (active) {
+          setAvailability({
+            available: false,
+            error: err.message || "Unable to check availability.",
+          });
+        }
+      } finally {
+        if (active) {
+          setAvailabilityLoading(false);
+        }
+      }
+    }, 350);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [
+    form.hotel,
+    form.room,
+    form.check_in,
+    form.check_out,
+    form.room_count,
+  ]);
 
   function handleChange(event) {
     const { name, value } = event.target;
 
     setForm(previous => {
       if (name === "hotel") {
-        return { ...previous, hotel: value, room: "", guests: 1 };
+        return {
+          ...previous,
+          hotel: value,
+          room: "",
+          guests: 1,
+          room_count: 1,
+        };
       }
 
       if (name === "room") {
-        return { ...previous, room: value, guests: 1 };
+        return {
+          ...previous,
+          room: value,
+          guests: 1,
+          room_count: 1,
+        };
       }
 
-      return { ...previous, [name]: value };
+      return {
+        ...previous,
+        [name]: value,
+      };
     });
 
+    setAvailability(null);
     setMessage("");
     setError("");
   }
 
   async function handleSubmit(event) {
     event.preventDefault();
+
     setMessage("");
     setError("");
 
@@ -118,11 +203,41 @@ export default function Booking() {
       return;
     }
 
+    const roomCount = Number(form.room_count);
+    const guests = Number(form.guests);
+
     if (
-      Number(form.guests) < 1 ||
-      Number(form.guests) > selectedRoom.max_guests
+      !Number.isInteger(roomCount) ||
+      roomCount < 1 ||
+      roomCount > selectedRoom.total_rooms
     ) {
-      setError(`This room allows a maximum of ${selectedRoom.max_guests} guests.`);
+      setError("Please select a valid room quantity.");
+      return;
+    }
+
+    const maximumGuests = selectedRoom.max_guests * roomCount;
+
+    if (
+      !Number.isInteger(guests) ||
+      guests < 1 ||
+      guests > maximumGuests
+    ) {
+      setError(
+        `Selected rooms allow up to ${maximumGuests} guests.`
+      );
+      return;
+    }
+
+    if (availabilityLoading || !availability) {
+      setError("Please wait while we check room availability.");
+      return;
+    }
+
+    if (!availability.available) {
+      setError(
+        availability.error ||
+        "Sorry, there are not enough rooms for the selected dates."
+      );
       return;
     }
 
@@ -130,10 +245,13 @@ export default function Booking() {
 
     try {
       await api.createBooking({
-        ...form,
         hotel: Number(form.hotel),
         room: Number(form.room),
-        guests: Number(form.guests),
+        check_in: form.check_in,
+        check_out: form.check_out,
+        guests,
+        room_count: roomCount,
+        customer_note: form.customer_note,
       });
 
       setMessage(
@@ -146,14 +264,26 @@ export default function Booking() {
         check_in: "",
         check_out: "",
         guests: 1,
+        room_count: 1,
         customer_note: "",
       });
+
+      setAvailability(null);
     } catch (err) {
-      setError(err.message || "Please log in before submitting your booking.");
+      setError(
+        err.message ||
+        "Unable to submit booking. Please check availability and try again."
+      );
     } finally {
       setLoading(false);
     }
   }
+
+  const canSubmit =
+    !loading &&
+    !availabilityLoading &&
+    availability?.available === true &&
+    Boolean(selectedRoom);
 
   return (
     <main className="owner-login-page booking-auth-page">
@@ -193,6 +323,7 @@ export default function Booking() {
 
         <form onSubmit={handleSubmit}>
           <label htmlFor="booking-hotel">Select your hotel</label>
+
           <select
             id="booking-hotel"
             name="hotel"
@@ -201,6 +332,7 @@ export default function Booking() {
             required
           >
             <option value="">Choose a hotel</option>
+
             {hotels.map(hotel => (
               <option key={hotel.id} value={hotel.id}>
                 {hotel.name} - {hotel.location}
@@ -211,8 +343,12 @@ export default function Booking() {
           {selectedHotel && (
             <div className="booking-hotel-preview">
               {selectedHotel.image_url && (
-                <img src={selectedHotel.image_url} alt={selectedHotel.name} />
+                <img
+                  src={selectedHotel.image_url}
+                  alt={selectedHotel.name}
+                />
               )}
+
               <div>
                 <h3>{selectedHotel.name}</h3>
                 <p>{selectedHotel.location}</p>
@@ -224,6 +360,7 @@ export default function Booking() {
           {selectedHotel && (
             <>
               <label htmlFor="booking-room">Select your room</label>
+
               <select
                 id="booking-room"
                 name="room"
@@ -232,6 +369,7 @@ export default function Booking() {
                 required
               >
                 <option value="">Choose a room</option>
+
                 {rooms.map(room => (
                   <option key={room.id} value={room.id}>
                     {room.name} - ₹{room.price_per_night} / night
@@ -254,18 +392,43 @@ export default function Booking() {
               <div>
                 <h3>{selectedRoom.name}</h3>
                 <p>{selectedRoom.description}</p>
-                <strong>₹{selectedRoom.price_per_night} / night</strong>
-                <p>Maximum guests: {selectedRoom.max_guests}</p>
+                <strong>
+                  ₹{Number(selectedRoom.price_per_night).toLocaleString("en-IN")} / night
+                </strong>
+                <p>Maximum guests per room: {selectedRoom.max_guests}</p>
+                <p>Total inventory: {selectedRoom.total_rooms}</p>
+
                 {selectedRoom.amenities?.length > 0 && (
-                  <p>Amenities: {selectedRoom.amenities.join(", ")}</p>
+                  <p>
+                    Amenities: {selectedRoom.amenities.join(", ")}
+                  </p>
                 )}
               </div>
             </div>
           )}
 
+          <label htmlFor="booking-room-count">Number of rooms</label>
+
+          <input
+            id="booking-room-count"
+            type="number"
+            name="room_count"
+            min="1"
+            max={selectedRoom?.total_rooms || 1}
+            value={form.room_count}
+            onChange={handleChange}
+            required
+            disabled={!selectedRoom}
+          />
+
+          <p className="booking-field-hint">
+            Select how many rooms you need.
+          </p>
+
           <div className="booking-auth-grid">
             <div>
               <label htmlFor="booking-check-in">Check-in</label>
+
               <input
                 id="booking-check-in"
                 type="date"
@@ -279,6 +442,7 @@ export default function Booking() {
 
             <div>
               <label htmlFor="booking-check-out">Check-out</label>
+
               <input
                 id="booking-check-out"
                 type="date"
@@ -291,13 +455,60 @@ export default function Booking() {
             </div>
           </div>
 
+          {selectedRoom && form.check_in && form.check_out && (
+            <div className="booking-price-summary">
+              <h3>Room Availability</h3>
+
+              {availabilityLoading && (
+                <p>Checking room availability...</p>
+              )}
+
+              {!availabilityLoading && availability?.available && (
+                <>
+                  <p>
+                    Available rooms:{" "}
+                    <strong>{availability.available_rooms}</strong>
+                  </p>
+
+                  <p>
+                    Requested rooms:{" "}
+                    <strong>{form.room_count}</strong>
+                  </p>
+
+                  <p>
+                    Total rooms:{" "}
+                    <strong>{availability.total_rooms}</strong>
+                  </p>
+
+                  <p>
+                    Booked rooms:{" "}
+                    <strong>{availability.booked_rooms}</strong>
+                  </p>
+                </>
+              )}
+
+              {!availabilityLoading && availability?.available === false && (
+                <p className="booking-inline-error">
+                  {availability.error ||
+                    availability.message ||
+                    "Not enough rooms are available for these dates."}
+                </p>
+              )}
+            </div>
+          )}
+
           <label htmlFor="booking-guests">Number of guests</label>
+
           <input
             id="booking-guests"
             type="number"
             name="guests"
             min="1"
-            max={selectedRoom?.max_guests || 1}
+            max={
+              selectedRoom
+                ? selectedRoom.max_guests * Number(form.room_count)
+                : 1
+            }
             value={form.guests}
             onChange={handleChange}
             required
@@ -306,11 +517,13 @@ export default function Booking() {
 
           {selectedRoom && (
             <p className="booking-field-hint">
-              This room allows up to {selectedRoom.max_guests} guests.
+              Selected rooms allow up to{" "}
+              {selectedRoom.max_guests * Number(form.room_count)} guests.
             </p>
           )}
 
           <label htmlFor="booking-note">Special requests</label>
+
           <textarea
             id="booking-note"
             name="customer_note"
@@ -323,21 +536,64 @@ export default function Booking() {
           {selectedRoom && nights > 0 && (
             <div className="booking-price-summary">
               <h3>Booking Summary</h3>
-              <div><span>Hotel</span><strong>{selectedHotel.name}</strong></div>
-              <div><span>Room</span><strong>{selectedRoom.name}</strong></div>
+
               <div>
-                <span>Price per night</span>
-                <strong>₹{pricePerNight.toLocaleString("en-IN")}</strong>
+                <span>Hotel</span>
+                <strong>{selectedHotel.name}</strong>
               </div>
-              <div><span>Number of nights</span><strong>{nights}</strong></div>
-              <div><span>Guests</span><strong>{form.guests}</strong></div>
+
+              <div>
+                <span>Room</span>
+                <strong>{selectedRoom.name}</strong>
+              </div>
+
+              <div>
+                <span>Price per room / night</span>
+                <strong>
+                  ₹{pricePerNight.toLocaleString("en-IN")}
+                </strong>
+              </div>
+
+              <div>
+                <span>Room quantity</span>
+                <strong>{form.room_count}</strong>
+              </div>
+
+              <div>
+                <span>Number of nights</span>
+                <strong>{nights}</strong>
+              </div>
+
+              <div>
+                <span>Guests</span>
+                <strong>{form.guests}</strong>
+              </div>
+
               <div className="booking-total">
                 <span>Estimated total</span>
-                <strong>₹{totalPrice.toLocaleString("en-IN")}</strong>
+                <strong>
+                  ₹{totalPrice.toLocaleString("en-IN")}
+                </strong>
               </div>
+
+              <div>
+                <span>50% advance after approval</span>
+                <strong>
+                  ₹{advancePrice.toLocaleString("en-IN")}
+                </strong>
+              </div>
+
+              <div>
+                <span>Remaining balance</span>
+                <strong>
+                  ₹{balancePrice.toLocaleString("en-IN")}
+                </strong>
+              </div>
+
               <p>
-                This is an estimate based on the selected room's listed nightly
-                rate. Final charges and availability must be confirmed by the hotel.
+                This is an estimate. The backend calculates and saves
+                the actual booking price using the room's stored rate.
+                Advance payment is requested only after owner approval.
               </p>
             </div>
           )}
@@ -345,9 +601,14 @@ export default function Booking() {
           <button
             className="owner-login-submit"
             type="submit"
-            disabled={loading || !selectedRoom}
+            disabled={!canSubmit}
           >
-            {loading ? "Submitting..." : "Submit Booking Request"}
+            {loading
+              ? "Submitting..."
+              : availabilityLoading
+                ? "Checking availability..."
+                : "Submit Booking Request"}
+
             <span>→</span>
           </button>
         </form>
@@ -358,7 +619,9 @@ export default function Booking() {
         </div>
 
         <p className="booking-auth-footnote">
-          Your request remains pending until reviewed by the hotel team.
+          Your request will first be reviewed by the hotel. If approved,
+          you will receive a temporary payment window. Your booking becomes
+          confirmed only after successful payment verification.
         </p>
       </section>
     </main>
