@@ -6,7 +6,7 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from apps.hotels.models import Hotel, Room
-from apps.bookings.models import Booking, Notification
+from apps.bookings.models import Booking, Notification, Payment
 
 User = get_user_model()
 
@@ -209,7 +209,7 @@ class BookingNotificationTests(APITestCase):
         self.booking.refresh_from_db()
         self.assertEqual(self.booking.status, "pending")
 
-    def test_owner_cancellation_releases_payment_hold(self):
+    def test_owner_cancellation_releases_payment_hold_and_notifies_customer(self):
         self.booking.status = "awaiting_payment"
         self.booking.hold_expires_at = timezone.now() + timedelta(minutes=30)
         self.booking.save(update_fields=["status", "hold_expires_at"])
@@ -226,6 +226,58 @@ class BookingNotificationTests(APITestCase):
 
         self.assertEqual(self.booking.status, "cancelled")
         self.assertIsNone(self.booking.hold_expires_at)
+
+        notifications = Notification.objects.filter(
+            booking=self.booking,
+            recipient=self.customer,
+            notification_type="booking_cancelled"
+        )
+
+        self.assertEqual(notifications.count(), 1)
+
+    def assert_payment_status_blocks_cancellation(self, payment_status):
+        self.booking.status = "awaiting_payment"
+        self.booking.hold_expires_at = timezone.now() + timedelta(minutes=30)
+        self.booking.save(update_fields=["status", "hold_expires_at"])
+
+        payment = Payment.objects.create(
+            booking=self.booking,
+            user=self.customer,
+            amount="100.00",
+            currency="INR",
+            status=payment_status
+        )
+
+        self.client.force_authenticate(self.owner)
+
+        response = self.client.post(
+            f"/api/bookings/{self.booking.id}/cancel/"
+        )
+
+        self.assertEqual(response.status_code, 409)
+
+        self.booking.refresh_from_db()
+        payment.refresh_from_db()
+
+        self.assertEqual(self.booking.status, "awaiting_payment")
+        self.assertIsNotNone(self.booking.hold_expires_at)
+        self.assertEqual(payment.status, payment_status)
+
+        self.assertFalse(
+            Notification.objects.filter(
+                booking=self.booking,
+                notification_type="booking_cancelled"
+            ).exists()
+        )
+
+    def test_owner_cannot_cancel_booking_with_captured_payment(self):
+        self.assert_payment_status_blocks_cancellation("captured")
+
+    def test_owner_cannot_cancel_booking_with_late_payment_under_review(self):
+        self.assert_payment_status_blocks_cancellation("late_paid_review")
+
+    def test_owner_cannot_cancel_booking_with_authorized_payment(self):
+        self.assert_payment_status_blocks_cancellation("authorized")
 
     def test_expired_payment_hold_is_released(self):
         self.booking.status = "awaiting_payment"

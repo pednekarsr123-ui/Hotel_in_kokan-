@@ -435,6 +435,8 @@ class BookingViewSet(viewsets.ModelViewSet):
         return Response(BookingSerializer(booking).data)
 
     def _cancel_booking(self, pk):
+        from .models import Payment
+
         with transaction.atomic():
             current = self.get_object()
             self._check_owner_permission(current)
@@ -457,6 +459,32 @@ class BookingViewSet(viewsets.ModelViewSet):
                         )
                     },
                     status=status.HTTP_400_BAD_REQUEST
+                )
+
+            protected_payment_statuses = [
+                "authorized",
+                "captured",
+                "late_paid_review"
+            ]
+
+            protected_payments = list(
+                Payment.objects.select_for_update().filter(
+                    booking=booking,
+                    status__in=protected_payment_statuses
+                ).values_list("status", flat=True)
+            )
+
+            if protected_payments:
+                return Response(
+                    {
+                        "detail": (
+                            "This booking has a payment that must be "
+                            "resolved before cancellation. Please review "
+                            "the payment status first."
+                        ),
+                        "payment_statuses": protected_payments
+                    },
+                    status=status.HTTP_409_CONFLICT
                 )
 
             booking.status = "cancelled"

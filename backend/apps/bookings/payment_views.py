@@ -275,7 +275,7 @@ def razorpay_webhook(request):
             if event.processed:
                 return HttpResponse(status=200)
 
-            payment = Payment.objects.select_for_update().filter(
+            payment = Payment.objects.filter(
                 provider_order_id=order_id
             ).first()
 

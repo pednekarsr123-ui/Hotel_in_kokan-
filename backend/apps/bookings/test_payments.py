@@ -390,3 +390,62 @@ class PaymentPhaseSixTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 400)
+
+
+    @override_settings(
+        RAZORPAY_TEST_MODE=True,
+        RAZORPAY_KEY_ID="rzp_test_example",
+        RAZORPAY_KEY_SECRET="test_secret",
+    )
+    @patch("apps.bookings.payment_views.fetch_provider_payment")
+    def test_payment_captured_after_booking_cancelled_requires_review(
+        self,
+        mock_fetch
+    ):
+        payment = self.make_payment()
+
+        self.client.force_authenticate(self.owner)
+
+        cancellation_response = self.client.post(
+            f"/api/bookings/{self.booking.id}/cancel/"
+        )
+
+        self.assertEqual(cancellation_response.status_code, 200)
+
+        self.booking.refresh_from_db()
+        payment.refresh_from_db()
+
+        self.assertEqual(self.booking.status, "cancelled")
+        self.assertIsNone(self.booking.hold_expires_at)
+        self.assertEqual(payment.status, "created")
+
+        self.client.force_authenticate(self.user)
+
+        message = b"order_test_123|pay_test_123"
+        signature = hmac.new(
+            b"test_secret",
+            message,
+            hashlib.sha256
+        ).hexdigest()
+
+        mock_fetch.return_value = self.captured_provider_data()
+
+        response = self.client.post(
+            "/api/payments/verify/",
+            {
+                "payment_record_id": payment.id,
+                "razorpay_order_id": "order_test_123",
+                "razorpay_payment_id": "pay_test_123",
+                "razorpay_signature": signature,
+            },
+            format="json"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["status"], "late_paid_review")
+
+        self.booking.refresh_from_db()
+        payment.refresh_from_db()
+
+        self.assertEqual(self.booking.status, "cancelled")
+        self.assertEqual(payment.status, "late_paid_review")
