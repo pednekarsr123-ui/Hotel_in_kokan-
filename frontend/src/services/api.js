@@ -182,6 +182,16 @@ export const api = {
 
   getRefundRequests: () => request("payments/refunds"),
 
+  reviewOwnerRefund: (id, reviewData) =>
+    request(`payments/refunds/${id}/review`, {
+      method: "POST", body: JSON.stringify(reviewData),
+    }),
+
+  processOwnerRefund: (id) =>
+    request(`payments/refunds/${id}/process`, {
+      method: "POST", body: JSON.stringify({}),
+    }),
+
   createRefundRequest: (refundData) =>
     request("payments/refunds", {
       method: "POST",

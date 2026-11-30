@@ -1,4 +1,4 @@
-﻿from decimal import Decimal
+from decimal import Decimal
 from datetime import timedelta
 
 from django.test import TestCase
@@ -173,6 +173,12 @@ class RefundRequestAPITests(TestCase):
                 response = self.request_refund(amount=amount)
                 self.assertEqual(response.status_code, 400)
 
+        self.assertEqual(RefundRequest.objects.count(), 0)
+
+    def test_refund_amount_below_one_rupee_is_rejected(self):
+        response = self.request_refund(amount="0.50")
+
+        self.assertEqual(response.status_code, 400)
         self.assertEqual(RefundRequest.objects.count(), 0)
 
     def test_short_reason_is_rejected(self):

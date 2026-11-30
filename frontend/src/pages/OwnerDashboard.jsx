@@ -1,4 +1,4 @@
-﻿
+
 import React, { useEffect, useState } from "react";
 import { api } from "../services/api";
 import "./OwnerDashboard.css";
@@ -24,6 +24,16 @@ export default function OwnerDashboard() {
   const [user, setUser] = useState(null);
   const [hotels, setHotels] = useState([]);
   const [bookings, setBookings] = useState([]);
+  const [ownerRefunds, setOwnerRefunds] = useState([]);
+  const [refundActionId, setRefundActionId] = useState(null);
+  const [packages, setPackages] = useState([]);
+  const [packageFormHotelId, setPackageFormHotelId] = useState(null);
+  const [editingPackageId, setEditingPackageId] = useState(null);
+  const [packageSaving, setPackageSaving] = useState(false);
+  const [packageActionId, setPackageActionId] = useState(null);
+  const [packageForm, setPackageForm] = useState({
+    name: "", slug: "", duration: "", price: "", description: "", image_url: "",
+  });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
@@ -31,15 +41,94 @@ export default function OwnerDashboard() {
   const [processingId, setProcessingId] = useState(null);
   const [loggingOut, setLoggingOut] = useState(false);
   const [filter, setFilter] = useState("all");
+  const [managedReviews, setManagedReviews] = useState([]);
+  const [reviewLoading, setReviewLoading] = useState(false);
+  const [reviewError, setReviewError] = useState("");
+  const [replyDrafts, setReplyDrafts] = useState({});
+  const [replyingReviewId, setReplyingReviewId] = useState(null);
+
+  const [roomFormHotelId, setRoomFormHotelId] = useState(null);
+  const [editingRoomId, setEditingRoomId] = useState(null);
+  const [roomSaving, setRoomSaving] = useState(false);
+  const [roomActionId, setRoomActionId] = useState(null);
+  const [roomForm, setRoomForm] = useState({
+    name: "",
+    description: "",
+    price_per_night: "",
+    max_guests: "2",
+    total_rooms: "1",
+    image_url: "",
+    amenities: "",
+  });
+
 
   async function loadDashboard() {
-    const [dashboardData, bookingData] = await Promise.all([
+    const [dashboardResult, bookingResult, packageResult] = await Promise.allSettled([
       api.getOwnerDashboard(),
       api.getOwnerBookings(),
+      api.getPackages(),
     ]);
 
-    setHotels(dashboardData.hotels || []);
-    setBookings(bookingData.results || bookingData);
+    if (dashboardResult.status === "fulfilled") {
+      setHotels(dashboardResult.value.hotels || []);
+    }
+
+    if (bookingResult.status === "fulfilled") {
+      const data = bookingResult.value;
+      setBookings(
+        Array.isArray(data)
+          ? data
+          : Array.isArray(data?.results)
+            ? data.results
+            : []
+      );
+    } else {
+      setBookings([]);
+    }
+
+    if (packageResult.status === "fulfilled") {
+      const data = packageResult.value;
+      setPackages(
+        Array.isArray(data)
+          ? data
+          : Array.isArray(data?.results)
+            ? data.results
+            : []
+      );
+    } else {
+      setPackages([]);
+      console.warn("Owner packages could not be loaded:", packageResult.reason);
+    }
+
+    if (dashboardResult.status === "rejected") {
+      throw dashboardResult.reason;
+    }
+
+    if (bookingResult.status === "rejected") {
+      throw bookingResult.reason;
+    }
+    try {
+      const refundData = await api.getRefundRequests();
+      setOwnerRefunds(Array.isArray(refundData) ? refundData : refundData.results || []);
+    } catch (refundError) {
+      setOwnerRefunds([]);
+      console.warn("Owner refund requests could not be loaded:", refundError);
+    }
+
+    setReviewLoading(true);
+    setReviewError("");
+
+    try {
+      const reviewData = await api.getReviews({ managed: 1, limit: 50 });
+      setManagedReviews(
+        Array.isArray(reviewData) ? reviewData : reviewData.results || []
+      );
+    } catch (error) {
+      setManagedReviews([]);
+      setReviewError(error.message || "Unable to load reviews.");
+    } finally {
+      setReviewLoading(false);
+    }
   }
 
   useEffect(() => {
@@ -81,6 +170,28 @@ export default function OwnerDashboard() {
     }
   }
 
+  async function handleOwnerRefundAction(refund, action) {
+    const label = action === "process" ? "process" : action;
+    if (!window.confirm(`${label.charAt(0).toUpperCase()}${label.slice(1)} refund request #${refund.id}?`)) return;
+    setRefundActionId(refund.id);
+    setError("");
+    setMessage("");
+    try {
+      if (action === "process") {
+        await api.processOwnerRefund(refund.id);
+        setMessage(`Refund request #${refund.id} provider status refreshed.`);
+      } else {
+        await api.reviewOwnerRefund(refund.id, { action });
+        setMessage(`Refund request #${refund.id} ${action === "approve" ? "approved" : "rejected"}.`);
+      }
+      await loadDashboard();
+    } catch (err) {
+      setError(err.message || "Unable to update refund request.");
+    } finally {
+      setRefundActionId(null);
+    }
+  }
+
   async function handleBookingAction(id, action) {
     setProcessingId(id);
     setError("");
@@ -114,6 +225,297 @@ export default function OwnerDashboard() {
       setError(err.message || "Unable to update booking.");
     } finally {
       setProcessingId(null);
+    }
+  }
+
+
+  function resetRoomForm() {
+    setRoomForm({
+      name: "",
+      description: "",
+      price_per_night: "",
+      max_guests: "2",
+      total_rooms: "1",
+      image_url: "",
+      amenities: "",
+    });
+  }
+
+  function openNewRoomForm(hotelId) {
+    setRoomFormHotelId(hotelId);
+    setEditingRoomId(null);
+    resetRoomForm();
+    setError("");
+    setMessage("");
+  }
+
+  function openEditRoomForm(hotelId, room) {
+    setRoomFormHotelId(hotelId);
+    setEditingRoomId(room.id);
+    setRoomForm({
+      name: room.name || "",
+      description: room.description || "",
+      price_per_night: String(room.price_per_night ?? ""),
+      max_guests: String(room.max_guests ?? 2),
+      total_rooms: String(room.total_rooms ?? 1),
+      image_url: room.image_url || "",
+      amenities: Array.isArray(room.amenities)
+        ? room.amenities.join(", ")
+        : "",
+    });
+    setError("");
+    setMessage("");
+  }
+
+  function closeRoomForm() {
+    setRoomFormHotelId(null);
+    setEditingRoomId(null);
+    resetRoomForm();
+  }
+
+  async function handleRoomSubmit(event, hotelId) {
+    event.preventDefault();
+
+    const price = Number(roomForm.price_per_night);
+    const maxGuests = Number(roomForm.max_guests);
+    const totalRooms = Number(roomForm.total_rooms);
+
+    if (!roomForm.name.trim()) {
+      setError("Please enter a room name.");
+      return;
+    }
+
+    if (!Number.isFinite(price) || price <= 0) {
+      setError("Enter a valid room price greater than zero.");
+      return;
+    }
+
+    if (!Number.isInteger(maxGuests) || maxGuests < 1) {
+      setError("Maximum guests must be at least 1.");
+      return;
+    }
+
+    if (!Number.isInteger(totalRooms) || totalRooms < 1) {
+      setError("Total rooms must be at least 1.");
+      return;
+    }
+
+    const payload = {
+      hotel: hotelId,
+      name: roomForm.name.trim(),
+      description: roomForm.description.trim(),
+      price_per_night: price,
+      max_guests: maxGuests,
+      total_rooms: totalRooms,
+      image_url: roomForm.image_url.trim(),
+      amenities: roomForm.amenities
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean),
+    };
+
+    setRoomSaving(true);
+    setError("");
+    setMessage("");
+
+    try {
+      if (editingRoomId !== null) {
+        await api.updateRoom(editingRoomId, payload);
+        setMessage("Room details updated successfully.");
+      } else {
+        await api.createRoom(payload);
+        setMessage("New room added successfully.");
+      }
+
+      closeRoomForm();
+      await loadDashboard();
+    } catch (err) {
+      setError(err.message || "Unable to save room details.");
+    } finally {
+      setRoomSaving(false);
+    }
+  }
+
+  async function handleRoomStatus(room) {
+    const nextActiveState = !room.is_active;
+    const actionText = nextActiveState ? "reactivate" : "deactivate";
+
+    if (!window.confirm(`Are you sure you want to ${actionText} "${room.name}"?`)) {
+      return;
+    }
+
+    setRoomActionId(room.id);
+    setError("");
+    setMessage("");
+
+    try {
+      await api.updateRoom(room.id, { is_active: nextActiveState });
+
+      setMessage(
+        nextActiveState
+          ? `${room.name} is active again.`
+          : `${room.name} has been deactivated. Existing booking history is preserved.`
+      );
+
+      await loadDashboard();
+    } catch (err) {
+      setError(err.message || `Unable to ${actionText} room.`);
+    } finally {
+      setRoomActionId(null);
+    }
+  }
+
+  function resetPackageForm() {
+    setPackageForm({ name: "", slug: "", duration: "", price: "", description: "", image_url: "" });
+  }
+
+  function makePackageSlug(value) {
+    return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  }
+
+  function openNewPackageForm(hotelId) {
+    setPackageFormHotelId(hotelId);
+    setEditingPackageId(null);
+    resetPackageForm();
+    setError("");
+    setMessage("");
+  }
+
+  function openEditPackageForm(hotelId, item) {
+    setPackageFormHotelId(hotelId);
+    setEditingPackageId(item.id);
+    setPackageForm({
+      name: item.name || "", slug: item.slug || "", duration: item.duration || "",
+      price: String(item.price ?? ""), description: item.description || "",
+      image_url: item.image_url || "",
+    });
+    setError("");
+    setMessage("");
+  }
+
+  function closePackageForm() {
+    setPackageFormHotelId(null);
+    setEditingPackageId(null);
+    resetPackageForm();
+  }
+
+  async function handlePackageSubmit(event, hotelId) {
+    event.preventDefault();
+    const price = Number(packageForm.price);
+    if (!packageForm.name.trim() || !packageForm.duration.trim()) {
+      setError("Enter the package name and duration.");
+      return;
+    }
+    if (!packageForm.slug.trim()) {
+      setError("Enter a package URL slug.");
+      return;
+    }
+    if (!Number.isFinite(price) || price <= 0) {
+      setError("Enter a valid package price greater than zero.");
+      return;
+    }
+    if (!packageForm.description.trim()) {
+      setError("Enter a short package description.");
+      return;
+    }
+
+    const payload = {
+      hotel: hotelId, name: packageForm.name.trim(), slug: packageForm.slug.trim(),
+      duration: packageForm.duration.trim(), price,
+      description: packageForm.description.trim(), image_url: packageForm.image_url.trim(),
+      is_active: true,
+    };
+    setPackageSaving(true);
+    setError("");
+    setMessage("");
+    try {
+      if (editingPackageId !== null) {
+        delete payload.hotel;
+        delete payload.is_active;
+        await api.updatePackage(editingPackageId, payload);
+        setMessage("Package details updated.");
+      } else {
+        await api.createPackage(payload);
+        setMessage("New hotel package added.");
+      }
+      closePackageForm();
+      await loadDashboard();
+    } catch (err) {
+      setError(err.message || "Unable to save package.");
+    } finally {
+      setPackageSaving(false);
+    }
+  }
+
+  async function handlePackageStatus(item) {
+    const nextActive = !item.is_active;
+    const action = nextActive ? "reactivate" : "deactivate";
+    if (!window.confirm(`Are you sure you want to ${action} "${item.name}"?`)) return;
+    setPackageActionId(item.id);
+    setError("");
+    setMessage("");
+    try {
+      await api.updatePackage(item.id, { is_active: nextActive });
+      setMessage(nextActive ? `${item.name} is active again.` : `${item.name} has been deactivated.`);
+      await loadDashboard();
+    } catch (err) {
+      setError(err.message || `Unable to ${action} package.`);
+    } finally {
+      setPackageActionId(null);
+    }
+  }
+
+  async function handleDeletePackage(item) {
+    if (!window.confirm(`Permanently delete "${item.name}"? This cannot be undone.`)) return;
+    setPackageActionId(item.id);
+    setError("");
+    setMessage("");
+    try {
+      await api.deletePackage(item.id);
+      setMessage(`${item.name} was deleted.`);
+      await loadDashboard();
+    } catch (err) {
+      setError(err.message || "Unable to delete package.");
+    } finally {
+      setPackageActionId(null);
+    }
+  }
+
+  async function handleReviewReply(reviewId) {
+    const replyText = (replyDrafts[reviewId] || "").trim();
+
+    if (replyText.length < 2) {
+      setReviewError("Please enter a reply with at least 2 characters.");
+      return;
+    }
+
+    if (replyText.length > 1500) {
+      setReviewError("Your reply cannot exceed 1500 characters.");
+      return;
+    }
+
+    setReplyingReviewId(reviewId);
+    setReviewError("");
+
+    try {
+      const updatedReview = await api.replyToReview(reviewId, {
+        owner_reply: replyText,
+      });
+
+      setManagedReviews((current) =>
+        current.map((review) =>
+          review.id === reviewId ? updatedReview : review
+        )
+      );
+
+      setReplyDrafts((current) => ({
+        ...current,
+        [reviewId]: "",
+      }));
+    } catch (error) {
+      setReviewError(error.message || "Unable to submit your reply.");
+    } finally {
+      setReplyingReviewId(null);
     }
   }
 
@@ -351,19 +753,287 @@ export default function OwnerDashboard() {
                   </div>
                 </div>
 
-                <div className="owner-note">
-                  <span>ROOM INVENTORY</span>
+                <section className="owner-room-manager">
+                  <div className="owner-room-manager-heading">
+                    <div>
+                      <span className="owner-detail-label">ROOM INVENTORY</span>
+                      <h4>Manage room types</h4>
+                      <p>Add rooms, update prices and inventory, or temporarily deactivate a room.</p>
+                    </div>
+                    <button
+                      type="button"
+                      className="owner-room-add"
+                      onClick={() => openNewRoomForm(hotel.id)}
+                      disabled={roomSaving}
+                    >
+                      + Add Room
+                    </button>
+                  </div>
 
                   {hotel.rooms?.length ? (
-                    hotel.rooms.map((room) => (
-                      <p key={room.id}>
-                        {room.name} — {room.total_rooms} room(s)
-                      </p>
-                    ))
+                    <div className="owner-room-list">
+                      {hotel.rooms.map((room) => (
+                        <article className="owner-room-item" key={room.id}>
+                          <div className="owner-room-item-info">
+                            <div className="owner-room-item-title">
+                              <strong>{room.name}</strong>
+                              <span className={`owner-room-state ${room.is_active ? "active" : "inactive"}`}>
+                                {room.is_active ? "Active" : "Inactive"}
+                              </span>
+                            </div>
+                            <p>
+                              INR {formatCurrency(room.price_per_night)} / night
+                              {" | "}{room.total_rooms} room(s)
+                              {" | "}Up to {room.max_guests} guest(s)
+                            </p>
+                            {room.amenities?.length > 0 && (
+                              <small>{room.amenities.join(", ")}</small>
+                            )}
+                          </div>
+
+                          <div className="owner-room-item-actions">
+                            <button
+                              type="button"
+                              onClick={() => openEditRoomForm(hotel.id, room)}
+                              disabled={roomSaving || roomActionId === room.id}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              className={room.is_active ? "owner-room-deactivate" : "owner-room-reactivate"}
+                              onClick={() => handleRoomStatus(room)}
+                              disabled={roomSaving || roomActionId === room.id}
+                            >
+                              {roomActionId === room.id
+                                ? "Saving..."
+                                : room.is_active ? "Deactivate" : "Reactivate"}
+                            </button>
+                          </div>
+                        </article>
+                      ))}
+                    </div>
                   ) : (
-                    <p>No rooms registered.</p>
+                    <p className="owner-room-empty">No rooms registered yet. Add your first room type.</p>
                   )}
-                </div>
+
+                  {roomFormHotelId === hotel.id && (
+                    <form
+                      className="owner-room-form"
+                      onSubmit={(event) => handleRoomSubmit(event, hotel.id)}
+                    >
+                      <div className="owner-room-form-heading">
+                        <div>
+                          <span className="owner-detail-label">
+                            {editingRoomId !== null ? "EDIT ROOM" : "NEW ROOM"}
+                          </span>
+                          <h4>{editingRoomId !== null ? "Update room details" : "Add a room type"}</h4>
+                        </div>
+                        <button
+                          type="button"
+                          className="owner-room-close"
+                          onClick={closeRoomForm}
+                          disabled={roomSaving}
+                        >
+                          Close
+                        </button>
+                      </div>
+
+                      <div className="owner-room-form-grid">
+                        <label>
+                          Room name *
+                          <input
+                            type="text"
+                            value={roomForm.name}
+                            onChange={(event) => setRoomForm({ ...roomForm, name: event.target.value })}
+                            maxLength={120}
+                            required
+                          />
+                        </label>
+
+                        <label>
+                          Price per night (?) *
+                          <input
+                            type="number"
+                            value={roomForm.price_per_night}
+                            onChange={(event) => setRoomForm({ ...roomForm, price_per_night: event.target.value })}
+                            min="0.01"
+                            step="0.01"
+                            required
+                          />
+                        </label>
+
+                        <label>
+                          Maximum guests *
+                          <input
+                            type="number"
+                            value={roomForm.max_guests}
+                            onChange={(event) => setRoomForm({ ...roomForm, max_guests: event.target.value })}
+                            min="1"
+                            step="1"
+                            required
+                          />
+                        </label>
+
+                        <label>
+                          Total rooms *
+                          <input
+                            type="number"
+                            value={roomForm.total_rooms}
+                            onChange={(event) => setRoomForm({ ...roomForm, total_rooms: event.target.value })}
+                            min="1"
+                            step="1"
+                            required
+                          />
+                        </label>
+
+                        <label className="owner-room-form-wide">
+                          Image URL
+                          <input
+                            type="url"
+                            value={roomForm.image_url}
+                            onChange={(event) => setRoomForm({ ...roomForm, image_url: event.target.value })}
+                          />
+                        </label>
+
+                        <label className="owner-room-form-wide">
+                          Amenities (comma-separated)
+                          <input
+                            type="text"
+                            value={roomForm.amenities}
+                            onChange={(event) => setRoomForm({ ...roomForm, amenities: event.target.value })}
+                            placeholder="Air Conditioning, TV, Hot Water"
+                          />
+                        </label>
+
+                        <label className="owner-room-form-wide">
+                          Description
+                          <textarea
+                            value={roomForm.description}
+                            onChange={(event) => setRoomForm({ ...roomForm, description: event.target.value })}
+                            rows="3"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="owner-room-form-actions">
+                        <button type="button" className="owner-room-close" onClick={closeRoomForm} disabled={roomSaving}>
+                          Cancel
+                        </button>
+                        <button type="submit" className="owner-room-save" disabled={roomSaving}>
+                          {roomSaving ? "Saving..." : editingRoomId !== null ? "Save Changes" : "Add Room"}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </section>
+                <section className="owner-package-manager">
+                  <div className="owner-room-manager-heading">
+                    <div>
+                      <span className="owner-detail-label">HOTEL PACKAGES</span>
+                      <h4>Manage tour packages</h4>
+                      <p>Create and manage packages for {hotel.name}. Existing website promotions remain separate.</p>
+                    </div>
+                    <button type="button" className="owner-room-add"
+                      onClick={() => openNewPackageForm(hotel.id)} disabled={packageSaving}>
+                      + Add Package
+                    </button>
+                  </div>
+
+                  {packages.filter((item) => Number(item.hotel) === Number(hotel.id)).length ? (
+                    <div className="owner-package-list">
+                      {packages.filter((item) => Number(item.hotel) === Number(hotel.id)).map((item) => (
+                        <article className="owner-package-item" key={item.id}>
+                          <div className="owner-room-item-info">
+                            <div className="owner-room-item-title">
+                              <strong>{item.name}</strong>
+                              <span className={`owner-room-state ${item.is_active ? "active" : "inactive"}`}>
+                                {item.is_active ? "Active" : "Inactive"}
+                              </span>
+                            </div>
+                            <p>{item.duration} {" | "}INR {formatCurrency(item.price)}</p>
+                            <small>/{item.slug}</small>
+                            {item.description && <p>{item.description}</p>}
+                          </div>
+                          <div className="owner-room-item-actions">
+                            <button type="button" onClick={() => openEditPackageForm(hotel.id, item)}
+                              disabled={packageSaving || packageActionId === item.id}>Edit</button>
+                            <button type="button"
+                              className={item.is_active ? "owner-room-deactivate" : "owner-room-reactivate"}
+                              onClick={() => handlePackageStatus(item)}
+                              disabled={packageSaving || packageActionId === item.id}>
+                              {packageActionId === item.id ? "Saving..." : item.is_active ? "Deactivate" : "Reactivate"}
+                            </button>
+                            <button type="button" className="owner-package-delete"
+                              onClick={() => handleDeletePackage(item)}
+                              disabled={packageSaving || packageActionId === item.id}>Delete</button>
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="owner-room-empty">No packages added for this hotel yet. Add the first package when ready.</p>
+                  )}
+
+                  {packageFormHotelId === hotel.id && (
+                    <form className="owner-room-form owner-package-form"
+                      onSubmit={(event) => handlePackageSubmit(event, hotel.id)}>
+                      <div className="owner-room-form-heading">
+                        <div>
+                          <span className="owner-detail-label">
+                            {editingPackageId !== null ? "EDIT PACKAGE" : "NEW PACKAGE"}
+                          </span>
+                          <h4>{editingPackageId !== null ? "Update package details" : "Add a hotel package"}</h4>
+                        </div>
+                        <button type="button" className="owner-room-close"
+                          onClick={closePackageForm} disabled={packageSaving}>Close</button>
+                      </div>
+                      <div className="owner-room-form-grid">
+                        <label>Package name *
+                          <input type="text" value={packageForm.name}
+                            onChange={(event) => {
+                              const name = event.target.value;
+                              setPackageForm((current) => ({
+                                ...current, name,
+                                slug: editingPackageId === null ? makePackageSlug(name) : current.slug,
+                              }));
+                            }} maxLength={180} required />
+                        </label>
+                        <label>URL slug *
+                          <input type="text" value={packageForm.slug}
+                            onChange={(event) => setPackageForm({ ...packageForm, slug: makePackageSlug(event.target.value) })}
+                            required />
+                        </label>
+                        <label>Duration *
+                          <input type="text" value={packageForm.duration}
+                            onChange={(event) => setPackageForm({ ...packageForm, duration: event.target.value })}
+                            placeholder="2 Days / 1 Night" maxLength={80} required />
+                        </label>
+                        <label>Price (INR) *
+                          <input type="number" value={packageForm.price}
+                            onChange={(event) => setPackageForm({ ...packageForm, price: event.target.value })}
+                            min="0.01" step="0.01" required />
+                        </label>
+                        <label className="owner-room-form-wide">Image URL
+                          <input type="url" value={packageForm.image_url}
+                            onChange={(event) => setPackageForm({ ...packageForm, image_url: event.target.value })} />
+                        </label>
+                        <label className="owner-room-form-wide">Description *
+                          <textarea value={packageForm.description}
+                            onChange={(event) => setPackageForm({ ...packageForm, description: event.target.value })}
+                            rows="3" required />
+                        </label>
+                      </div>
+                      <div className="owner-room-form-actions">
+                        <button type="button" className="owner-room-close"
+                          onClick={closePackageForm} disabled={packageSaving}>Cancel</button>
+                        <button type="submit" className="owner-room-save" disabled={packageSaving}>
+                          {packageSaving ? "Saving..." : editingPackageId !== null ? "Save Changes" : "Add Package"}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </section>
               </article>
             ))}
 
@@ -382,6 +1052,7 @@ export default function OwnerDashboard() {
         <section className="owner-bookings-section">
           <div className="owner-section-heading">
             <div>
+
               <p className="owner-eyebrow">GUEST SERVICES</p>
               <h2>Reservation Management</h2>
 
@@ -564,6 +1235,154 @@ export default function OwnerDashboard() {
                       </button>
                     </div>
                   )}
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="owner-bookings-section owner-refunds-section">
+          <div className="owner-section-heading">
+            <div>
+              <p className="owner-eyebrow">PAYMENT SUPPORT</p>
+              <h2>Refund Management</h2>
+              <p className="owner-section-description">Review requests for your assigned hotels. Provider processing is restricted to Razorpay test credentials.</p>
+            </div>
+          </div>
+          {ownerRefunds.length === 0 ? (
+            <div className="owner-empty"><h3>No refund requests</h3><p>Customer refund requests for your assigned hotels will appear here.</p></div>
+          ) : (
+            <div className="owner-booking-list">
+              {ownerRefunds.map((refund) => (
+                <article className="owner-booking-card owner-refund-card" key={refund.id}>
+                  <div className="owner-booking-top">
+                    <div>
+                      <span className="owner-booking-number">REFUND REQUEST #{refund.id}</span>
+                      <h3>{refund.hotel_name || "Hotel refund"}</h3>
+                      <p className="owner-room-name">Booking #{refund.booking_id} · Payment #{refund.payment_id}</p>
+                    </div>
+                    <span className={`owner-status ${refund.status}`}>{String(refund.status || "").replaceAll("_", " ")}</span>
+                  </div>
+                  <div className="owner-refund-details">
+                    <p><strong>Amount:</strong> ₹{formatCurrency(refund.amount)}</p>
+                    <p><strong>Reason:</strong> {refund.reason}</p>
+                    {refund.review_notes ? <p><strong>Review notes:</strong> {refund.review_notes}</p> : null}
+                    <p><strong>Requested:</strong> {formatDateTime(refund.requested_at)}</p>
+                  </div>
+                  <div className="owner-actions owner-refund-actions">
+                    {refund.status === "pending" && <>
+                      <button type="button" className="owner-confirm" disabled={refundActionId === refund.id} onClick={() => handleOwnerRefundAction(refund, "approve")}>Approve</button>
+                      <button type="button" className="owner-reject" disabled={refundActionId === refund.id} onClick={() => handleOwnerRefundAction(refund, "reject")}>Reject</button>
+                    </>}
+                    {["approved", "processing"].includes(refund.status) && (
+                      <button type="button" className="owner-confirm" disabled={refundActionId === refund.id} onClick={() => handleOwnerRefundAction(refund, "process")}>
+                        {refundActionId === refund.id ? "Please wait..." : "Process / Refresh (Test Mode)"}
+                      </button>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="owner-bookings-section owner-reviews-section">
+          <div className="owner-section-heading">
+            <div>
+              <p className="owner-eyebrow">GUEST FEEDBACK</p>
+              <h2>Guest Reviews</h2>
+              <p className="owner-section-description">
+                Read guest feedback for your properties and respond to reviews.
+              </p>
+            </div>
+            <span className="owner-review-count">
+              {managedReviews.length} Reviews
+            </span>
+          </div>
+
+          {reviewError && (
+            <div className="owner-review-error" role="alert">
+              {reviewError}
+            </div>
+          )}
+
+          {reviewLoading ? (
+            <div className="owner-empty">
+              <p>Loading guest reviews...</p>
+            </div>
+          ) : managedReviews.length === 0 ? (
+            <div className="owner-empty">
+              <h3>No reviews yet</h3>
+              <p>Guest reviews for your properties will appear here.</p>
+            </div>
+          ) : (
+            <div className="owner-review-list">
+              {managedReviews.map((review) => (
+                <article className="owner-review-card" key={review.id}>
+                  <div className="owner-review-top">
+                    <div>
+                      <span className="owner-detail-label">
+                        {review.hotel_name || "Your property"}
+                      </span>
+                      <h3>{review.title}</h3>
+                      <p className="owner-review-guest">
+                        {review.guest_name || "Guest"}
+                        {review.room_name ? ` · ${review.room_name}` : ""}
+                      </p>
+                    </div>
+                    <div
+                      className="owner-review-rating"
+                      aria-label={`${review.rating} out of 5 stars`}
+                    >
+                      {"★".repeat(Number(review.rating) || 0)}
+                      {"☆".repeat(5 - (Number(review.rating) || 0))}
+                    </div>
+                  </div>
+
+                  <p className="owner-review-comment">{review.comment}</p>
+
+                  {review.owner_reply && (
+                    <div className="owner-review-existing-reply">
+                      <strong>Your response</strong>
+                      <p>{review.owner_reply}</p>
+                    </div>
+                  )}
+
+                  <div className="owner-review-reply">
+                    <label htmlFor={`owner-review-reply-${review.id}`}>
+                      {review.owner_reply ? "Update your response" : "Write a response"}
+                    </label>
+                    <textarea
+                      id={`owner-review-reply-${review.id}`}
+                      rows={3}
+                      maxLength={1500}
+                      value={replyDrafts[review.id] ?? review.owner_reply ?? ""}
+                      onChange={(event) =>
+                        setReplyDrafts((current) => ({
+                          ...current,
+                          [review.id]: event.target.value,
+                        }))
+                      }
+                      placeholder="Thank your guest and respond to their feedback..."
+                    />
+                    <div className="owner-review-reply-footer">
+                      <span>
+                        {(replyDrafts[review.id] ?? review.owner_reply ?? "").length}/1500
+                      </span>
+                      <button
+                        type="button"
+                        className="owner-confirm"
+                        onClick={() => handleReviewReply(review.id)}
+                        disabled={replyingReviewId === review.id}
+                      >
+                        {replyingReviewId === review.id
+                          ? "Submitting..."
+                          : review.owner_reply
+                            ? "Update Reply"
+                            : "Post Reply"}
+                      </button>
+                    </div>
+                  </div>
                 </article>
               ))}
             </div>

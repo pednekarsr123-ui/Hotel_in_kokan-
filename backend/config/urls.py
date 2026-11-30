@@ -29,6 +29,8 @@ from apps.accounts.views import (
     csrf
 )
 
+from apps.bookings.refund_views import process_owner_refund, review_owner_refund
+
 router = DefaultRouter()
 
 router.register("hotels", HotelViewSet)
@@ -64,6 +66,9 @@ urlpatterns = [
     path("api/payments/webhook/", razorpay_webhook),
     path("api/payments/history/", PaymentHistoryView.as_view()),
     path("api/payments/refunds/", refund_requests, name="refund-requests"),
+    path("api/payments/refunds/<int:refund_id>/review/", review_owner_refund, name="refund-review"),
+    path("api/payments/refunds/<int:refund_id>/process/", process_owner_refund, name="refund-process"),
+
     path(
         "api/payments/<int:payment_id>/receipt/",
         PaymentReceiptPDFView.as_view(),

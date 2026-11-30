@@ -1049,3 +1049,400 @@
 .owner-page .owner-profile span {
   color: #879186 !important;
 }
+
+
+
+/* Owner room management */
+.owner-room-manager {
+  margin-top: 22px;
+  padding: 22px;
+  border: 1px solid #e5e5da;
+  border-radius: 6px;
+  background: #fbfbf6;
+}
+.owner-room-manager-heading,
+.owner-room-form-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 15px;
+}
+.owner-room-manager-heading h4,
+.owner-room-form-heading h4 {
+  margin: 5px 0;
+  color: #294735;
+  font-family: 'Playfair Display', serif;
+  font-size: 20px;
+  font-weight: 500;
+}
+.owner-room-manager-heading p {
+  margin: 5px 0 0;
+  color: #858d80;
+  font-size: 11px;
+  line-height: 1.6;
+}
+.owner-room-add,
+.owner-room-save {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid #294b37;
+  border-radius: 4px;
+  background: #294b37;
+  color: #fff;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.owner-room-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 18px;
+}
+.owner-room-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 18px;
+  padding: 15px;
+  border: 1px solid #e7e7dd;
+  border-radius: 5px;
+  background: #fff;
+}
+.owner-room-item-info { min-width: 0; }
+.owner-room-item-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.owner-room-item-title strong { color: #304a38; font-size: 13px; }
+.owner-room-item-info > p {
+  margin: 7px 0 0;
+  color: #778174;
+  font-size: 11px;
+}
+.owner-room-item-info > small {
+  display: block;
+  margin-top: 6px;
+  color: #92978d;
+  font-size: 10px;
+}
+.owner-room-state {
+  padding: 5px 9px;
+  border-radius: 3px;
+  font-size: 9px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+.owner-room-state.active { background: #e9f2e8; color: #4b774f; }
+.owner-room-state.inactive { background: #f8eae6; color: #a75d50; }
+.owner-room-item-actions,
+.owner-room-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.owner-room-item-actions button,
+.owner-room-close {
+  min-height: 35px;
+  padding: 0 12px;
+  border: 1px solid #d9ddcf;
+  border-radius: 4px;
+  background: #fff;
+  color: #355c41;
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.owner-room-item-actions .owner-room-deactivate { border-color: #e3c8bf; color: #a45e50; }
+.owner-room-item-actions .owner-room-reactivate { border-color: #c9ddc7; color: #47764e; }
+.owner-room-form {
+  margin-top: 20px;
+  padding: 20px;
+  border: 1px solid #dfe4d8;
+  border-radius: 5px;
+  background: #fff;
+}
+.owner-room-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 15px;
+  margin-top: 18px;
+}
+.owner-room-form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  color: #687466;
+  font-size: 10px;
+  font-weight: 700;
+}
+.owner-room-form-grid input,
+.owner-room-form-grid textarea {
+  width: 100%;
+  min-height: 42px;
+  padding: 10px 12px;
+  border: 1px solid #dfe2d8;
+  border-radius: 4px;
+  outline: none;
+  background: #fffefa;
+  color: #304a38;
+  font: 12px 'DM Sans', sans-serif;
+}
+.owner-room-form-grid textarea { resize: vertical; }
+.owner-room-form-grid input:focus,
+.owner-room-form-grid textarea:focus {
+  border-color: #78917a;
+  box-shadow: 0 0 0 2px rgba(53, 92, 65, 0.08);
+}
+.owner-room-form-wide { grid-column: 1 / -1; }
+.owner-room-form-actions { justify-content: flex-end; margin-top: 18px; }
+.owner-room-empty { margin: 15px 0 0; color: #92978d; font-size: 11px; }
+.owner-room-add:disabled,
+.owner-room-save:disabled,
+.owner-room-close:disabled,
+.owner-room-item-actions button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+@media (max-width: 600px) {
+  .owner-room-manager { padding: 16px 12px; }
+  .owner-room-manager-heading { align-items: flex-start; flex-direction: column; }
+  .owner-room-item { align-items: flex-start; flex-direction: column; }
+  .owner-room-form { padding: 15px 12px; }
+  .owner-room-form-grid { grid-template-columns: 1fr; }
+  .owner-room-form-wide { grid-column: auto; }
+  .owner-room-form-actions { flex-direction: column-reverse; }
+  .owner-room-form-actions button { width: 100%; }
+}
+
+/* Owner guest review management */
+.owner-reviews-section {
+  margin-top: 30px;
+}
+
+.owner-review-count {
+  color: #8d7549;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.owner-review-list {
+  display: grid;
+  gap: 18px;
+}
+
+.owner-review-card {
+  padding: 22px;
+  border: 1px solid #e7e5dc;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.owner-review-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 18px;
+}
+
+.owner-review-top h3 {
+  margin: 9px 0 5px;
+  color: #294735;
+  font-family: 'Playfair Display', serif;
+  font-size: 21px;
+  font-weight: 500;
+}
+
+.owner-review-guest {
+  margin: 0;
+  color: #879186;
+  font-size: 11px;
+}
+
+.owner-review-rating {
+  color: #b08b42;
+  font-size: 19px;
+  letter-spacing: 2px;
+  white-space: nowrap;
+}
+
+.owner-review-comment {
+  margin: 20px 0;
+  color: #59675b;
+  font-size: 13px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+
+.owner-review-existing-reply {
+  padding: 15px 17px;
+  border-left: 3px solid #b59a60;
+  background: #faf8f0;
+}
+
+.owner-review-existing-reply strong {
+  color: #8d7549;
+  font-size: 11px;
+}
+
+.owner-review-existing-reply p {
+  margin: 7px 0 0;
+  color: #59675b;
+  font-size: 12px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.owner-review-reply {
+  display: grid;
+  gap: 9px;
+  margin-top: 20px;
+}
+
+.owner-review-reply label {
+  color: #294735;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.owner-review-reply textarea {
+  width: 100%;
+  min-height: 85px;
+  padding: 12px;
+  border: 1px solid #dedfd5;
+  border-radius: 4px;
+  background: #fffefa;
+  color: #35483a;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.owner-review-reply textarea:focus {
+  outline: 2px solid #b59a60;
+  outline-offset: 1px;
+}
+
+.owner-review-reply-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.owner-review-reply-footer span {
+  color: #879186;
+  font-size: 10px;
+}
+
+.owner-review-error {
+  margin-bottom: 18px;
+  padding: 12px 15px;
+  border-left: 3px solid #b65b50;
+  background: #fbf0ed;
+  color: #8d3931;
+  font-size: 12px;
+}
+
+@media (max-width: 600px) {
+  .owner-review-card {
+    padding: 17px 14px;
+  }
+
+  .owner-review-top {
+    flex-direction: column;
+  }
+
+  .owner-review-reply-footer {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .owner-review-reply-footer button {
+    width: 100%;
+  }
+}
+
+
+/* Hotel-specific tour package management */
+.owner-package-manager {
+  margin-top: 22px;
+  padding: 25px;
+  border: 1px solid #e4e4da;
+  border-radius: 6px;
+  background: #fffefa;
+}
+.owner-package-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.owner-package-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 18px;
+  padding: 18px;
+  border: 1px solid #e7e7dd;
+  border-radius: 5px;
+  background: #fff;
+}
+.owner-package-item .owner-room-item-info > p {
+  margin: 8px 0;
+  color: #6f796d;
+  font-size: 11px;
+  line-height: 1.6;
+}
+.owner-package-item .owner-room-item-info > small {
+  color: #9a9f94;
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+.owner-package-delete {
+  border: 1px solid #e3c8bf !important;
+  background: #fff !important;
+  color: #a45e50 !important;
+}
+.owner-package-delete:hover {
+  background: #f8eae6 !important;
+}
+.owner-package-form {
+  margin-top: 20px;
+}
+@media (max-width: 700px) {
+  .owner-package-manager { padding: 17px; }
+  .owner-package-item { flex-direction: column; }
+}
+
+/* Owner refund card base styling */
+.owner-refund-card {
+  padding: 22px;
+  border: 1px solid #e7e5dc;
+  border-radius: 6px;
+  background: #fffefa;
+}
+/* Owner refund workflow */
+.owner-refunds-section { margin-top: 24px; }
+.owner-refund-details {
+  display: grid; gap: 7px; margin: 18px 0;
+  color: #687568; font-size: 12px; line-height: 1.6;
+}
+.owner-refund-details p { margin: 0; overflow-wrap: anywhere; }
+.owner-refund-details strong { color: #294735; }
+.owner-refund-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.owner-refund-actions button { min-height: 38px; padding: 0 15px; }
+.owner-refund-actions button:disabled { opacity: .6; cursor: not-allowed; }
+.owner-refund-card .owner-status.approved,
+.owner-refund-card .owner-status.processing { background: #edf2e8; color: #47694b; }
+.owner-refund-card .owner-status.rejected,
+.owner-refund-card .owner-status.failed { background: #f8e9e5; color: #a65d4d; }
+.owner-refund-card .owner-status.succeeded { background: #e8f2e9; color: #47764e; }
+@media (max-width: 700px) {
+  .owner-refund-actions { flex-direction: column; }
+  .owner-refund-actions button { width: 100%; }
+}

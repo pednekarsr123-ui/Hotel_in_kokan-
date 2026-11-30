@@ -1,4 +1,4 @@
-﻿from django.conf import settings
+from django.conf import settings
 from django.db import models
 
 
@@ -84,6 +84,11 @@ class Notification(models.Model):
         ("booking_cancelled", "Booking Cancelled"),
         ("payment_received", "Payment Received"),
         ("payment_review", "Payment Requires Review"),
+        ("review_received", "Guest Review Received"),
+        ("review_replied", "Review Reply Posted"),
+        ("refund_processing", "Refund Processing"),
+        ("refund_succeeded", "Refund Completed"),
+        ("refund_failed", "Refund Failed"),
     ]
 
     recipient = models.ForeignKey(

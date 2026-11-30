@@ -1,4 +1,4 @@
-﻿import hashlib
+import hashlib
 import hmac
 import json
 import uuid
@@ -20,7 +20,7 @@ from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
 from rest_framework import status
 
-from .models import Booking, Payment, PaymentWebhookEvent
+from .models import Booking, Payment, PaymentWebhookEvent, RefundRequest
 from .payment_utils import (
     create_provider_order,
     verify_checkout_signature,
@@ -28,6 +28,7 @@ from .payment_utils import (
     confirm_captured_payment,
     PaymentConfigurationError,
 )
+from .refund_utils import update_refund_from_provider
 
 
 @api_view(["POST"])
@@ -220,17 +221,15 @@ def verify_payment(request):
 @permission_classes([AllowAny])
 def razorpay_webhook(request):
     secret = settings.RAZORPAY_WEBHOOK_SECRET.strip()
-
     if not secret:
         return HttpResponse("Webhook secret not configured", status=503)
 
     signature = request.headers.get("X-Razorpay-Signature", "")
     event_id = request.headers.get("X-Razorpay-Event-Id", "")
-
     expected = hmac.new(
         secret.encode("utf-8"),
         request.body,
-        hashlib.sha256
+        hashlib.sha256,
     ).hexdigest()
 
     if not hmac.compare_digest(expected, signature):
@@ -241,56 +240,115 @@ def razorpay_webhook(request):
     except (json.JSONDecodeError, UnicodeDecodeError):
         return HttpResponse("Invalid JSON", status=400)
 
-    event_type = payload.get("event", "")
+    if not isinstance(payload, dict):
+        return HttpResponse("Invalid payload", status=400)
 
-    if event_type != "payment.captured":
+    event_type = payload.get("event", "")
+    payment_event = event_type == "payment.captured"
+    # Razorpay's official refund.created sample can already carry
+    # status="processed". The event name is not a guaranteed snapshot of
+    # the entity's current status, so validate the entity status itself.
+    refund_event_statuses = {
+        "refund.created": None,
+        "refund.processed": "processed",
+        "refund.failed": "failed",
+    }
+
+    # Acknowledge event types this application does not consume.
+    if not payment_event and event_type not in refund_event_statuses:
         return HttpResponse(status=200)
 
     if not event_id:
         event_id = hashlib.sha256(request.body).hexdigest()
 
-    entity = (
-        payload.get("payload", {})
-        .get("payment", {})
-        .get("entity", {})
-    )
+    payload_data = payload.get("payload")
+    if not isinstance(payload_data, dict):
+        return HttpResponse("Webhook payload data missing", status=400)
 
-    provider_payment_id = entity.get("id")
-    order_id = entity.get("order_id")
-
-    if not provider_payment_id or not order_id:
-        return HttpResponse("Payment information missing", status=400)
+    if payment_event:
+        payment_payload = payload_data.get("payment") or {}
+        entity = payment_payload.get("entity") if isinstance(payment_payload, dict) else None
+        if not isinstance(entity, dict):
+            return HttpResponse("Payment information missing", status=400)
+        provider_payment_id = entity.get("id")
+        order_id = entity.get("order_id")
+        if not provider_payment_id or not order_id:
+            return HttpResponse("Payment information missing", status=400)
+    else:
+        refund_payload = payload_data.get("refund") or {}
+        entity = refund_payload.get("entity") if isinstance(refund_payload, dict) else None
+        if not isinstance(entity, dict):
+            return HttpResponse("Refund information missing", status=400)
+        provider_refund_id = entity.get("id")
+        provider_payment_id = entity.get("payment_id")
+        if not provider_refund_id or not provider_payment_id:
+            return HttpResponse("Refund information missing", status=400)
+        expected_status = refund_event_statuses[event_type]
+        if expected_status is not None and entity.get("status") != expected_status:
+            return HttpResponse("Refund event status mismatch", status=400)
+        if entity.get("status") not in ("pending", "processed", "failed"):
+            return HttpResponse("Unknown refund status", status=400)
 
     try:
         with transaction.atomic():
-            event, created = PaymentWebhookEvent.objects.get_or_create(
+            event, _created = PaymentWebhookEvent.objects.get_or_create(
                 provider_event_id=event_id,
                 defaults={"event_type": event_type},
             )
-
-            event = PaymentWebhookEvent.objects.select_for_update().get(
-                pk=event.pk
-            )
+            event = PaymentWebhookEvent.objects.select_for_update().get(pk=event.pk)
 
             if event.processed:
                 return HttpResponse(status=200)
 
-            payment = Payment.objects.filter(
-                provider_order_id=order_id
-            ).first()
+            if payment_event:
+                payment = Payment.objects.filter(
+                    provider_order_id=order_id,
+                ).first()
+                if not payment:
+                    return HttpResponse("Payment order not found", status=404)
+                if (
+                    payment.provider_payment_id
+                    and payment.provider_payment_id != provider_payment_id
+                ):
+                    return HttpResponse("Payment ID mismatch", status=400)
 
-            if not payment:
-                return HttpResponse("Payment order not found", status=404)
+                provider_data = fetch_provider_payment(provider_payment_id)
+                if provider_data.get("id") != provider_payment_id:
+                    return HttpResponse("Payment ID mismatch", status=400)
+                if provider_data.get("order_id") != order_id:
+                    return HttpResponse("Payment order mismatch", status=400)
 
-            provider_data = fetch_provider_payment(provider_payment_id)
+                confirm_captured_payment(payment, provider_data)
 
-            if provider_data.get("id") != provider_payment_id:
-                return HttpResponse("Payment ID mismatch", status=400)
+            else:
+                refund = RefundRequest.objects.select_related(
+                    "payment", "requester", "payment__booking"
+                ).filter(provider_refund_id=provider_refund_id).first()
 
-            if provider_data.get("order_id") != order_id:
-                return HttpResponse("Payment order mismatch", status=400)
+                # The refund creation response may not yet have stored the
+                # provider ID when the first webhook arrives. The request ID
+                # is included in the refund notes to support safe correlation.
+                notes = entity.get("notes") or {}
+                refund_request_id = (
+                    notes.get("refund_request_id")
+                    if isinstance(notes, dict)
+                    else None
+                )
+                if refund is None and refund_request_id is not None:
+                    try:
+                        refund = RefundRequest.objects.select_related(
+                            "payment", "requester", "payment__booking"
+                        ).filter(
+                            pk=int(refund_request_id),
+                            payment__provider_payment_id=provider_payment_id,
+                        ).first()
+                    except (TypeError, ValueError):
+                        refund = None
 
-            confirm_captured_payment(payment, provider_data)
+                if refund is None:
+                    return HttpResponse("Refund request not found", status=404)
+
+                update_refund_from_provider(refund, entity)
 
             event.processed = True
             event.processed_at = timezone.now()
@@ -299,4 +357,6 @@ def razorpay_webhook(request):
         return HttpResponse(status=200)
 
     except Exception:
+        # Non-2xx allows the provider to retry delivery. The event remains
+        # unprocessed unless all local validation and updates succeeded.
         return HttpResponse("Webhook processing failed", status=500)

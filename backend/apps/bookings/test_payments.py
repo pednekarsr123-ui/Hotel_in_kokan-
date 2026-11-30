@@ -1,4 +1,4 @@
-﻿import hashlib
+import hashlib
 import hmac
 import json
 
@@ -15,6 +15,7 @@ from apps.accounts.models import User
 from apps.hotels.models import Hotel, Room
 
 from .models import Booking, Payment, PaymentWebhookEvent
+from .payment_utils import confirm_captured_payment
 
 
 class PaymentPhaseSixTests(TestCase):
@@ -118,6 +119,25 @@ class PaymentPhaseSixTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 404)
+
+
+    def test_late_capture_confirmation_does_not_reverse_full_refund(self):
+        payment = self.make_payment(status="refunded")
+        payment.provider_payment_id = "pay_test_123"
+        payment.save(update_fields=["provider_payment_id"])
+
+        self.booking.status = "confirmed"
+        self.booking.save(update_fields=["status"])
+
+        result = confirm_captured_payment(
+            payment,
+            self.captured_provider_data(),
+        )
+
+        payment.refresh_from_db()
+        self.assertEqual(result.status, "refunded")
+        self.assertEqual(payment.status, "refunded")
+        self.assertEqual(self.booking.status, "confirmed")
 
     @override_settings(
         RAZORPAY_TEST_MODE=True,

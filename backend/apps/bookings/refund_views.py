@@ -1,4 +1,4 @@
-﻿from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
 from django.db.models import Q, Sum
@@ -8,7 +8,12 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
 
+from django.utils import timezone
+
+
 from .models import Payment, RefundRequest
+from .payment_utils import get_razorpay_credentials
+from .refund_utils import submit_or_refresh_provider_refund, RefundProcessingError
 
 
 RESERVED_REFUND_STATUSES = [
@@ -47,6 +52,8 @@ def refund_requests(request):
                 "payment_id": refund.payment_id,
                 "booking_id": refund.payment.booking_id,
                 "hotel_name": refund.payment.booking.hotel.name,
+                "requester_id": refund.requester_id,
+                "requester_name": refund.requester.username,
                 "amount": str(refund.amount),
                 "reason": refund.reason,
                 "status": refund.status,
@@ -83,7 +90,7 @@ def refund_requests(request):
     try:
         amount = Decimal(str(amount_value))
 
-        if not amount.is_finite() or amount <= Decimal("0.00"):
+        if not amount.is_finite() or amount < Decimal("1.00"):
             raise InvalidOperation
 
         if amount.as_tuple().exponent < -2:
@@ -94,7 +101,7 @@ def refund_requests(request):
 
     except (InvalidOperation, ValueError, TypeError):
         return Response(
-            {"amount": "Enter a valid positive refund amount."},
+            {"amount": "Enter a valid refund amount of at least INR 1.00."},
             status=status.HTTP_400_BAD_REQUEST,
         )
 
@@ -196,3 +203,97 @@ def refund_requests(request):
             {"detail": "Payment not found."},
             status=status.HTTP_404_NOT_FOUND,
         )
+
+def _owner_refund_queryset(user):
+    queryset = RefundRequest.objects.select_related(
+        "payment", "payment__booking", "payment__booking__hotel",
+        "requester", "reviewed_by",
+    )
+    if user.is_staff or user.is_superuser:
+        return queryset
+    return queryset.filter(payment__booking__hotel__owner=user)
+
+
+def _refund_payload(refund):
+    return {
+        "id": refund.pk,
+        "payment_id": refund.payment_id,
+        "booking_id": refund.payment.booking_id,
+        "hotel_name": refund.payment.booking.hotel.name,
+        "amount": str(refund.amount),
+        "reason": refund.reason,
+        "status": refund.status,
+        "review_notes": refund.review_notes,
+        "requested_at": refund.requested_at,
+        "reviewed_at": refund.reviewed_at,
+        "processed_at": refund.processed_at,
+        "requester_id": refund.requester_id,
+    }
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def review_owner_refund(request, refund_id):
+    action = request.data.get("action")
+    if action not in ("approve", "reject"):
+        return Response({"detail": "Action must be approve or reject."},
+                        status=status.HTTP_400_BAD_REQUEST)
+    notes = request.data.get("review_notes", "")
+    if not isinstance(notes, str) or len(notes.strip()) > 2000:
+        return Response({"detail": "Review notes must be text of at most 2000 characters."},
+                        status=status.HTTP_400_BAD_REQUEST)
+
+    with transaction.atomic():
+        refund = (_owner_refund_queryset(request.user).select_for_update(of=("self",))
+                  .filter(pk=refund_id).first())
+        if refund is None:
+            return Response({"detail": "Refund request not found."},
+                            status=status.HTTP_404_NOT_FOUND)
+        if refund.requester_id == request.user.id:
+            return Response({"detail": "You cannot review your own refund request."},
+                            status=status.HTTP_403_FORBIDDEN)
+        if refund.status != "pending":
+            return Response({"detail": "Only pending refund requests can be reviewed."},
+                            status=status.HTTP_409_CONFLICT)
+
+        refund.status = "approved" if action == "approve" else "rejected"
+        refund.reviewed_by = request.user
+        refund.review_notes = notes.strip()
+        refund.reviewed_at = timezone.now()
+        refund.save(update_fields=["status", "reviewed_by", "review_notes", "reviewed_at"])
+
+    return Response(_refund_payload(refund), status=status.HTTP_200_OK)
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def process_owner_refund(request, refund_id):
+    refund = _owner_refund_queryset(request.user).filter(pk=refund_id).first()
+    if refund is None:
+        return Response({"detail": "Refund request not found."},
+                        status=status.HTTP_404_NOT_FOUND)
+    if refund.requester_id == request.user.id:
+        return Response({"detail": "You cannot process your own refund request."},
+                        status=status.HTTP_403_FORBIDDEN)
+    if refund.status not in ("approved", "processing"):
+        return Response({"detail": "Only approved or processing refunds can be processed."},
+                        status=status.HTTP_409_CONFLICT)
+
+    # Live and unknown credentials are blocked before the provider utility is called.
+    try:
+        key_id, _key_secret = get_razorpay_credentials()
+    except Exception:
+        return Response({"detail": "Unable to verify provider mode; processing is blocked."},
+                        status=status.HTTP_403_FORBIDDEN)
+    if not isinstance(key_id, str) or not key_id.startswith("rzp_test_"):
+        return Response({"detail": "Refund processing is disabled for live or unverified credentials."},
+                        status=status.HTTP_403_FORBIDDEN)
+
+    try:
+        updated = submit_or_refresh_provider_refund(refund)
+    except RefundProcessingError as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    except Exception:
+        return Response({"detail": "Provider processing failed. Check server logs before retrying."},
+                        status=status.HTTP_502_BAD_GATEWAY)
+    return Response(_refund_payload(updated), status=status.HTTP_200_OK)

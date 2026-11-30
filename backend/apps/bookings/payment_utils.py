@@ -184,7 +184,9 @@ def confirm_captured_payment(payment, provider_data):
             create_payment_receipt(payment, booking)
             return payment
 
-        if payment.status == "late_paid_review":
+        if payment.status in ("refunded", "late_paid_review"):
+            # A late or duplicate payment.captured webhook must not reverse
+            # a completed full refund or a late-payment review decision.
             return payment
 
         expected_paise = int(
