@@ -1,3 +1,5 @@
+﻿
+from django.db.models import Avg, Count, Q
 
 from rest_framework import viewsets
 from rest_framework.decorators import action
@@ -6,13 +8,27 @@ from rest_framework.permissions import AllowAny, IsAuthenticated, IsAdminUser
 from rest_framework.response import Response
 
 from apps.bookings.models import Booking
+from apps.reviews.models import StayReview
 from .models import Hotel, Room
 from .serializers import HotelSerializer, RoomSerializer
 from .permissions import IsAdminOrHotelOwner
 
 
+def with_review_stats(queryset):
+    return queryset.annotate(
+        published_review_count=Count(
+            "reviews",
+            filter=Q(reviews__is_published=True),
+        ),
+        published_average_rating=Avg(
+            "reviews__rating",
+            filter=Q(reviews__is_published=True),
+        ),
+    )
+
+
 class HotelViewSet(viewsets.ModelViewSet):
-    queryset = Hotel.objects.all().order_by("-id")
+    queryset = with_review_stats(Hotel.objects.all().order_by("-id"))
     serializer_class = HotelSerializer
 
     def get_permissions(self):
@@ -31,7 +47,7 @@ class HotelViewSet(viewsets.ModelViewSet):
         ]
 
     def get_queryset(self):
-        queryset = Hotel.objects.all().order_by("-id")
+        queryset = with_review_stats(Hotel.objects.all().order_by("-id"))
         user = self.request.user
 
         if self.action == "owner_dashboard":
@@ -66,15 +82,27 @@ class HotelViewSet(viewsets.ModelViewSet):
         permission_classes=[IsAuthenticated]
     )
     def owner_dashboard(self, request):
-        hotels = self.get_queryset().prefetch_related("rooms")
+        hotels = list(self.get_queryset().prefetch_related("rooms"))
+        review_rows = (
+            StayReview.objects.filter(
+                hotel__in=hotels,
+                is_published=True,
+            )
+            .values("hotel_id")
+            .annotate(total=Count("id"), average=Avg("rating"))
+        )
+        review_stats = {row["hotel_id"]: row for row in review_rows}
 
         result = []
 
         for hotel in hotels:
             bookings = Booking.objects.filter(hotel=hotel)
+            review_row = review_stats.get(hotel.id)
+            average = review_row["average"] if review_row else None
 
             result.append({
                 "id": hotel.id,
+                "slug": hotel.slug,
                 "name": hotel.name,
                 "location": hotel.location,
                 "address": hotel.address,
@@ -96,6 +124,10 @@ class HotelViewSet(viewsets.ModelViewSet):
                     "cancelled": bookings.filter(
                         status="cancelled"
                     ).count(),
+                    "reviews": review_row["total"] if review_row else 0,
+                    "average_rating": (
+                        None if average is None else round(float(average), 2)
+                    ),
                 }
             })
 
@@ -159,3 +191,4 @@ class RoomViewSet(viewsets.ModelViewSet):
                 )
 
         serializer.save()
+

@@ -1,5 +1,6 @@
 from decimal import Decimal
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.test import TestCase
 from django.utils import timezone
@@ -8,6 +9,7 @@ from rest_framework.test import APIClient
 
 from apps.accounts.models import User
 from apps.hotels.models import Hotel, Room
+from apps.waterpark.models import WaterparkBooking
 
 from .models import Booking, Payment, RefundRequest
 
@@ -243,3 +245,230 @@ class RefundRequestAPITests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.data), 0)
+
+    def test_refund_request_is_rejected_after_five_days(self):
+        old_booking_date = timezone.now() - timedelta(days=5, seconds=1)
+        Booking.objects.filter(pk=self.booking.pk).update(
+            created_at=old_booking_date
+        )
+
+        response = self.request_refund()
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("within 5 days", response.data["detail"])
+        self.assertEqual(RefundRequest.objects.count(), 0)
+
+    def test_refund_request_is_allowed_within_five_days(self):
+        recent_booking_date = timezone.now() - timedelta(
+            days=4,
+            hours=23,
+        )
+        Booking.objects.filter(pk=self.booking.pk).update(
+            created_at=recent_booking_date
+        )
+
+        response = self.request_refund()
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(RefundRequest.objects.count(), 1)
+
+
+class WaterparkRefundRequestAPITests(TestCase):
+    def setUp(self):
+        from datetime import time
+
+        from apps.waterpark.models import (
+            WaterparkBooking,
+            WaterparkPackage,
+            WaterparkSlot,
+        )
+
+        self.customer = User.objects.create_user(
+            username="waterpark_refund_customer",
+            email="waterpark_refund_customer@example.com",
+            password="Strong-Test-Password-123!",
+        )
+
+        self.manager = User.objects.create_user(
+            username="waterpark_refund_manager",
+            email="waterpark_refund_manager@example.com",
+            password="Strong-Test-Password-123!",
+        )
+
+        self.other_owner = User.objects.create_user(
+            username="waterpark_refund_other_owner",
+            email="waterpark_refund_other_owner@example.com",
+            password="Strong-Test-Password-123!",
+        )
+
+        Hotel.objects.create(
+            name="Konkan Kinara Waterpark Refund Test",
+            slug="konkan-kinara-shiroda",
+            location="Shiroda",
+            owner=self.manager,
+        )
+
+        self.package = WaterparkPackage.objects.create(
+            name="Waterpark Refund Test Package",
+            slug="waterpark-refund-test-package",
+            description="Refund integration test package",
+            price_per_person=Decimal("500.00"),
+            is_active=True,
+        )
+
+        self.slot = WaterparkSlot.objects.create(
+            date=timezone.localdate() + timedelta(days=2),
+            start_time=time(10, 0),
+            end_time=time(12, 0),
+            max_people=20,
+            max_groups=8,
+            is_active=True,
+        )
+
+        self.booking = WaterparkBooking.objects.create(
+            customer=self.customer,
+            package=self.package,
+            slot=self.slot,
+            ticket_count=1,
+            unit_price=Decimal("500.00"),
+            total_amount=Decimal("500.00"),
+            status=WaterparkBooking.Status.CONFIRMED,
+        )
+
+        self.payment = Payment.objects.create(
+            waterpark_booking=self.booking,
+            user=self.customer,
+            provider_order_id="wp_refund_order_123",
+            provider_payment_id="wp_refund_payment_123",
+            amount=Decimal("500.00"),
+            currency="INR",
+            receipt="waterpark-refund-test",
+            status="captured",
+        )
+
+        self.client = APIClient()
+        self.url = "/api/payments/refunds/"
+
+    def test_customer_can_request_refund_for_captured_waterpark_payment(self):
+        self.client.force_authenticate(self.customer)
+
+        response = self.client.post(
+            self.url,
+            {
+                "payment_id": self.payment.pk,
+                "amount": "250.00",
+                "reason": "Requesting refund for my waterpark booking.",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+
+        refund = RefundRequest.objects.get(
+            payment=self.payment,
+            requester=self.customer,
+        )
+
+        self.assertEqual(refund.status, "pending")
+        self.assertEqual(refund.amount, Decimal("250.00"))
+        self.assertEqual(refund.payment.waterpark_booking, self.booking)
+
+    def test_waterpark_refund_is_rejected_after_five_days(self):
+        WaterparkBooking.objects.filter(pk=self.booking.pk).update(
+            created_at=timezone.now() - timedelta(days=5, seconds=1)
+        )
+
+        self.client.force_authenticate(self.customer)
+
+        response = self.client.post(
+            self.url,
+            {
+                "payment_id": self.payment.pk,
+                "amount": "250.00",
+                "reason": "Requesting refund for my waterpark booking.",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(RefundRequest.objects.count(), 0)
+
+    def test_waterpark_refund_is_allowed_at_five_day_boundary(self):
+        # Freeze the view's clock so the exact five-day deadline is stable.
+        boundary_time = timezone.now()
+        WaterparkBooking.objects.filter(pk=self.booking.pk).update(
+            created_at=boundary_time - timedelta(days=5)
+        )
+
+        self.client.force_authenticate(self.customer)
+
+        with patch(
+            "apps.bookings.refund_views.timezone.now",
+            return_value=boundary_time,
+        ):
+            response = self.client.post(
+                self.url,
+                {
+                    "payment_id": self.payment.pk,
+                    "amount": "250.00",
+                    "reason": "Requesting refund for my waterpark booking.",
+                },
+                format="json",
+            )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(RefundRequest.objects.count(), 1)
+
+    def test_waterpark_manager_can_see_waterpark_refund(self):
+        refund = RefundRequest.objects.create(
+            payment=self.payment,
+            requester=self.customer,
+            amount=Decimal("250.00"),
+            reason="Requesting refund for my waterpark booking.",
+            status="pending",
+        )
+
+        self.client.force_authenticate(self.manager)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+
+        matching = [
+            item for item in response.data
+            if item["id"] == refund.pk
+        ]
+
+        self.assertEqual(len(matching), 1)
+        self.assertEqual(matching[0]["booking_type"], "waterpark")
+        self.assertEqual(
+            matching[0]["waterpark_booking_id"],
+            self.booking.pk,
+        )
+        self.assertEqual(
+            matching[0]["waterpark_reference"],
+            str(self.booking.reference),
+        )
+
+    def test_unrelated_hotel_owner_cannot_see_waterpark_refund(self):
+        Hotel.objects.create(
+            name="Unrelated Refund Test Hotel",
+            slug="unrelated-refund-test-hotel",
+            location="Konkan",
+            owner=self.other_owner,
+        )
+
+        RefundRequest.objects.create(
+            payment=self.payment,
+            requester=self.customer,
+            amount=Decimal("250.00"),
+            reason="Requesting refund for my waterpark booking.",
+            status="pending",
+        )
+
+        self.client.force_authenticate(self.other_owner)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data, [])

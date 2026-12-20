@@ -1,10 +1,13 @@
 
 import React, { useEffect, useState } from "react";
 import { api } from "../services/api";
+import { showToast } from "../components/ToastViewport";
+import ReviewList from "../components/ReviewList";
+import ReviewForm from "../components/ReviewForm";
 import "./HotelDetails.css";
 
 const kokanKinaraImages = {
-  exterior: "/hotels/IMG-20261112-WA0026.jpg",
+  exterior: "/hotels/kokan-kinara-building-exterior.png",
   rooms: {
     1: "/hotels/IMG-20261112-WA0030.jpg",
     2: "/hotels/IMG-20261112-WA0033.jpg",
@@ -60,6 +63,21 @@ export default function HotelDetails({ hotelId }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selectedImage, setSelectedImage] = useState("");
+  const [currentUser, setCurrentUser] = useState(null);
+  const [userReview, setUserReview] = useState(null);
+  const [eligibleBookings, setEligibleBookings] = useState([]);
+  const [showReviewForm, setShowReviewForm] = useState(false);
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
+
+  async function loadReviews() {
+    if (!currentUser) return;
+    try {
+      const eligible = await api.getReviewEligible();
+      setEligibleBookings(Array.isArray(eligible) ? eligible : []);
+    } catch {
+      setEligibleBookings([]);
+    }
+  }
 
   useEffect(() => {
     async function loadHotel() {
@@ -81,19 +99,36 @@ export default function HotelDetails({ hotelId }) {
           setHotel(selectedHotel);
         }
       } catch {
-        setError("Unable to load hotel details.");
+        showToast("Unable to load hotel details. Please try again.", "error");
+        setError("Please return to the stays page and try again.");
       } finally {
         setLoading(false);
       }
     }
 
+    async function loadCurrentUser() {
+      try {
+        const user = await api.getCurrentUser();
+        setCurrentUser(user);
+      } catch {
+        setCurrentUser(null);
+      }
+    }
+
     if (hotelId) {
       loadHotel();
+      loadCurrentUser();
     } else {
       setError("No hotel was selected.");
       setLoading(false);
     }
   }, [hotelId]);
+
+  useEffect(() => {
+    if (currentUser) {
+      loadReviews();
+    }
+  }, [currentUser]);
 
   if (loading) {
     return (
@@ -129,6 +164,11 @@ export default function HotelDetails({ hotelId }) {
           url: kokanKinaraImages.exterior,
           title: "Hotel exterior",
           type: "HOTEL VIEW"
+        },
+        {
+          url: "/hotels/kokan-kinara-exterior-signboard.png",
+          title: "Hotel Konkan Kinara signboard",
+          type: "HOTEL SIGNBOARD"
         },
         {
           url: kokanKinaraImages.rooms[4],
@@ -410,7 +450,56 @@ export default function HotelDetails({ hotelId }) {
             </div>
           )}
         </section>
+
+        <section className="hotel-reviews-section">
+          <div className="hotel-reviews-heading">
+            <div>
+              <p className="hotel-details-eyebrow">GUEST REVIEWS</p>
+              <h2>What Our Guests Say</h2>
+            </div>
+          </div>
+
+          <ReviewList hotelId={hotel.id} limit={10} />
+
+          {currentUser &&
+            eligibleBookings.some(
+              (b) => String(b.hotel_id) === String(hotel.id)
+            ) && !userReview && (
+              <div className="review-form-card">
+                <button
+                  type="button"
+                  className="review-form-toggle"
+                  onClick={() => setShowReviewForm((prev) => !prev)}
+                >
+                  {showReviewForm ? "Cancel" : "Write a Review"}
+                </button>
+
+                {showReviewForm && (
+                  <ReviewForm
+                    booking={{
+                      id: eligibleBookings.find(
+                        (b) => String(b.hotel_id) === String(hotel.id)
+                      )?.booking_id,
+                      hotel_name: hotel.name,
+                    }}
+                    onSuccess={() => {
+                      setShowReviewForm(false);
+                      loadReviews();
+                    }}
+                  />
+                )}
+              </div>
+            )}
+        </section>
+
       </div>
     </main>
   );
 }
+
+
+// Konkan Kinara map coordinates
+const konanKinaraMapCoords = {
+  lat: 15.769148891488,
+  lng: 73.677445874458
+};

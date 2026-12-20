@@ -1,4 +1,4 @@
-﻿from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation
 from html import escape
 from io import BytesIO
 
@@ -22,6 +22,8 @@ from reportlab.platypus import (
     TableStyle,
 )
 
+from apps.waterpark.permissions import is_waterpark_manager
+
 from .models import Payment, PaymentReceipt
 
 
@@ -41,6 +43,9 @@ class PaymentReceiptPDFView(APIView):
                 "booking",
                 "booking__hotel",
                 "booking__room",
+                "waterpark_booking",
+                "waterpark_booking__package",
+                "waterpark_booking__slot",
                 "user",
             ),
             pk=payment_id
@@ -50,16 +55,22 @@ class PaymentReceiptPDFView(APIView):
 
         is_admin = user.is_staff or user.is_superuser
         is_customer = payment.user_id == user.id
-        is_hotel_owner = payment.booking.hotel.owner_id == user.id
+        is_hotel_owner = bool(
+            payment.booking_id
+            and payment.booking.hotel.owner_id == user.id
+        )
+        is_waterpark_manager_user = bool(
+            payment.waterpark_booking_id and is_waterpark_manager(user)
+        )
 
-        if not (is_admin or is_customer or is_hotel_owner):
+        if not (is_admin or is_customer or is_hotel_owner or is_waterpark_manager_user):
             raise NotFound("Receipt not found.")
 
         receipt = PaymentReceipt.objects.filter(
             payment=payment
         ).first()
 
-        if receipt is None or payment.status != "captured":
+        if receipt is None or payment.status not in ("captured", "refunded"):
             raise NotFound("A verified payment receipt is not available.")
 
         pdf_buffer = BytesIO()
@@ -167,16 +178,35 @@ class PaymentReceiptPDFView(APIView):
 
         story.append(Paragraph("Booking Details", section_style))
 
-        booking_rows = [
-            ["Booking ID", safe(data.get("booking_id"))],
-            ["Hotel", safe(data.get("hotel_name"))],
-            ["Location", safe(data.get("hotel_location"))],
-            ["Room", safe(data.get("room_name"))],
-            ["Check-in", safe(data.get("check_in"))],
-            ["Check-out", safe(data.get("check_out"))],
-            ["Guests", safe(data.get("guests"))],
-            ["Rooms", safe(data.get("room_count"))],
-        ]
+        if data.get("booking_type") == "waterpark":
+            booking_rows = [
+                ["Booking Reference", safe(data.get("waterpark_booking_reference"))],
+                ["Experience", safe(data.get("package_name"))],
+                ["Visit Date", safe(data.get("visit_date"))],
+                ["Time Slot", f"{safe(data.get('slot_start'))} - {safe(data.get('slot_end'))}"],
+                ["Tickets", safe(data.get("ticket_count"))],
+                ["Price per Ticket", money(data.get("unit_price"))],
+            ]
+            amount_rows = [
+                ["Booking Total", money(data.get("booking_total"))],
+                ["Amount Paid", money(data.get("amount_paid"))],
+            ]
+        else:
+            booking_rows = [
+                ["Booking ID", safe(data.get("booking_id"))],
+                ["Hotel", safe(data.get("hotel_name"))],
+                ["Location", safe(data.get("hotel_location"))],
+                ["Room", safe(data.get("room_name"))],
+                ["Check-in", safe(data.get("check_in"))],
+                ["Check-out", safe(data.get("check_out"))],
+                ["Guests", safe(data.get("guests"))],
+                ["Rooms", safe(data.get("room_count"))],
+            ]
+            amount_rows = [
+                ["Booking Total", money(data.get("booking_total"))],
+                ["Advance Amount", money(data.get("advance_amount"))],
+                ["Balance Amount", money(data.get("balance_amount"))],
+            ]
 
         booking_table = Table(
             booking_rows,
@@ -228,12 +258,6 @@ class PaymentReceiptPDFView(APIView):
 
         story.append(Paragraph("Booking Amount Summary", section_style))
 
-        amount_rows = [
-            ["Booking Total", money(data.get("booking_total"))],
-            ["Advance Amount", money(data.get("advance_amount"))],
-            ["Balance Amount", money(data.get("balance_amount"))],
-        ]
-
         amount_table = Table(
             amount_rows,
             colWidths=[42 * mm, 125 * mm]
@@ -255,8 +279,8 @@ class PaymentReceiptPDFView(APIView):
         story.append(Paragraph(
             "This document confirms the payment recorded by Hotel in Konkan. "
             "It is generated from the saved booking and verified payment "
-            "records. The booking balance shown above is informational and "
-            "is not an additional payment collected by this receipt.",
+            "records. Any remaining hotel booking balance shown above is "
+            "informational and is not an additional payment collected by this receipt.",
             styles["Italic"]
         ))
 

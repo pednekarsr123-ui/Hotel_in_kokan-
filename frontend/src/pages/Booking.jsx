@@ -1,6 +1,7 @@
-
+﻿
 import React, { useEffect, useMemo, useState } from "react";
 import { api } from "../services/api";
+import { showToast } from "../components/ToastViewport";
 import "./OwnerLogin.css";
 import "./Booking.css";
 
@@ -50,7 +51,9 @@ export default function Booking() {
   useEffect(() => {
     api.getHotels()
       .then(data => setHotels(data.results || data))
-      .catch(() => setError("Unable to load hotels."));
+      .catch(() => {
+      showToast("Unable to load hotels. Please refresh and try again.", "error");
+    });
   }, []);
 
   const selectedHotel = hotels.find(
@@ -254,10 +257,10 @@ export default function Booking() {
         customer_note: form.customer_note,
       });
 
-      setMessage(
-        "Your booking request has been submitted successfully. You can track its status in My Dashboard."
+      showToast(
+        "Your booking request has been received. You will be notified of the owner's decision within 24 hours.",
+        "success"
       );
-
       setForm({
         hotel: "",
         room: "",
@@ -269,10 +272,12 @@ export default function Booking() {
       });
 
       setAvailability(null);
+      window.location.hash = "dashboard";
     } catch (err) {
-      setError(
+      showToast(
         err.message ||
-        "Unable to submit booking. Please check availability and try again."
+        "Unable to submit booking. Please check availability and try again.",
+        "error"
       );
     } finally {
       setLoading(false);
@@ -296,7 +301,7 @@ export default function Booking() {
         </a>
 
         <div className="owner-login-icon">
-          <span>✦</span>
+          <span>âœ¦</span>
         </div>
 
         <p className="owner-login-eyebrow">YOUR KONKAN JOURNEY</p>
@@ -372,7 +377,7 @@ export default function Booking() {
 
                 {rooms.map(room => (
                   <option key={room.id} value={room.id}>
-                    {room.name} - ₹{room.price_per_night} / night
+                    {room.name} - â‚¹{room.price_per_night} / night
                     (Maximum {room.max_guests} guests)
                   </option>
                 ))}
@@ -393,7 +398,7 @@ export default function Booking() {
                 <h3>{selectedRoom.name}</h3>
                 <p>{selectedRoom.description}</p>
                 <strong>
-                  ₹{Number(selectedRoom.price_per_night).toLocaleString("en-IN")} / night
+                  â‚¹{Number(selectedRoom.price_per_night).toLocaleString("en-IN")} / night
                 </strong>
                 <p>Maximum guests per room: {selectedRoom.max_guests}</p>
                 <p>Total inventory: {selectedRoom.total_rooms}</p>
@@ -550,7 +555,7 @@ export default function Booking() {
               <div>
                 <span>Price per room / night</span>
                 <strong>
-                  ₹{pricePerNight.toLocaleString("en-IN")}
+                  â‚¹{pricePerNight.toLocaleString("en-IN")}
                 </strong>
               </div>
 
@@ -572,21 +577,21 @@ export default function Booking() {
               <div className="booking-total">
                 <span>Estimated total</span>
                 <strong>
-                  ₹{totalPrice.toLocaleString("en-IN")}
+                  â‚¹{totalPrice.toLocaleString("en-IN")}
                 </strong>
               </div>
 
               <div>
                 <span>50% advance after approval</span>
                 <strong>
-                  ₹{advancePrice.toLocaleString("en-IN")}
+                  â‚¹{advancePrice.toLocaleString("en-IN")}
                 </strong>
               </div>
 
               <div>
                 <span>Remaining balance</span>
                 <strong>
-                  ₹{balancePrice.toLocaleString("en-IN")}
+                  â‚¹{balancePrice.toLocaleString("en-IN")}
                 </strong>
               </div>
 
@@ -609,7 +614,7 @@ export default function Booking() {
                 ? "Checking availability..."
                 : "Submit Booking Request"}
 
-            <span>→</span>
+            <span>â†’</span>
           </button>
         </form>
 
@@ -627,3 +632,8 @@ export default function Booking() {
     </main>
   );
 }
+
+
+
+
+

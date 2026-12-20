@@ -10,3 +10,4 @@ dj-database-url
 bcrypt>=4.1.2
 requests>=2.32,<3
 reportlab>=4.2,<5
+cloudinary==1.47.0

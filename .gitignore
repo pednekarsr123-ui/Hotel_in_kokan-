@@ -1,4 +1,4 @@
-﻿# Environment and secrets
+# Environment and secrets
 .env
 .env.*
 !.env.example
@@ -47,3 +47,6 @@ Thumbs.db
 
 # Separate repository
 /rea/
+
+# Local pre-change backups created by the guarded 13-area batch
+.hik-13area-backups/

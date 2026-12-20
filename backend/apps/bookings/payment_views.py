@@ -21,6 +21,7 @@ from rest_framework.response import Response
 from rest_framework import status
 
 from .models import Booking, Payment, PaymentWebhookEvent, RefundRequest
+from apps.waterpark.models import WaterparkBooking
 from .payment_utils import (
     create_provider_order,
     verify_checkout_signature,
@@ -34,54 +35,102 @@ from .refund_utils import update_refund_from_provider
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def create_payment_order(request):
-    booking_id = request.data.get("booking_id")
+    booking_id_raw = request.data.get("booking_id")
+    waterpark_booking_id_raw = request.data.get("waterpark_booking_id")
 
-    if not booking_id:
+    # Exactly one booking type must be supplied.
+    if bool(booking_id_raw) == bool(waterpark_booking_id_raw):
         return Response(
-            {"detail": "Booking ID is required."},
-            status=status.HTTP_400_BAD_REQUEST
+            {"detail": "Provide exactly one booking ID."},
+            status=status.HTTP_400_BAD_REQUEST,
         )
 
     try:
-        booking_id = int(booking_id)
-        if booking_id <= 0:
-            raise ValueError
+        if booking_id_raw:
+            booking_id = int(booking_id_raw)
+            if booking_id <= 0:
+                raise ValueError
+            waterpark_booking_id = None
+        else:
+            waterpark_booking_id = int(waterpark_booking_id_raw)
+            if waterpark_booking_id <= 0:
+                raise ValueError
+            booking_id = None
     except (ValueError, TypeError):
         return Response(
             {"detail": "Invalid booking ID."},
-            status=status.HTTP_400_BAD_REQUEST
+            status=status.HTTP_400_BAD_REQUEST,
         )
 
     try:
         with transaction.atomic():
-            booking = Booking.objects.select_for_update().get(
-                pk=booking_id,
-                user=request.user
-            )
-
-            if booking.status != "awaiting_payment":
-                return Response(
-                    {"detail": "This booking is not awaiting payment."},
-                    status=status.HTTP_400_BAD_REQUEST
+            if booking_id is not None:
+                booking = Booking.objects.select_for_update().get(
+                    pk=booking_id,
+                    user=request.user,
                 )
 
-            if (
-                not booking.hold_expires_at
-                or booking.hold_expires_at <= timezone.now()
-            ):
-                return Response(
-                    {"detail": "The payment hold has expired."},
-                    status=status.HTTP_400_BAD_REQUEST
+                if booking.status != "awaiting_payment":
+                    return Response(
+                        {"detail": "This booking is not awaiting payment."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+                if (
+                    not booking.hold_expires_at
+                    or booking.hold_expires_at <= timezone.now()
+                ):
+                    return Response(
+                        {"detail": "The payment hold has expired."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+                payable_amount = booking.advance_amount
+                payment_lookup = {"booking": booking}
+                receipt_prefix = f"booking-{booking.id}"
+
+            else:
+                waterpark_booking = (
+                    WaterparkBooking.objects.select_for_update().get(
+                        pk=waterpark_booking_id,
+                        customer=request.user,
+                    )
                 )
 
-            if booking.advance_amount <= Decimal("0.00"):
+                if waterpark_booking.status != "awaiting_payment":
+                    return Response(
+                        {
+                            "detail": (
+                                "This waterpark booking is not awaiting payment."
+                            )
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+                if (
+                    not waterpark_booking.reservation_expires_at
+                    or waterpark_booking.reservation_expires_at
+                    <= timezone.now()
+                ):
+                    return Response(
+                        {"detail": "The waterpark payment hold has expired."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+                payable_amount = waterpark_booking.total_amount
+                payment_lookup = {
+                    "waterpark_booking": waterpark_booking,
+                }
+                receipt_prefix = f"waterpark-{waterpark_booking.id}"
+
+            if payable_amount is None or payable_amount <= Decimal("0.00"):
                 return Response(
-                    {"detail": "This booking has no payable advance amount."},
-                    status=status.HTTP_400_BAD_REQUEST
+                    {"detail": "This booking has no payable amount."},
+                    status=status.HTTP_400_BAD_REQUEST,
                 )
 
             payment = Payment.objects.filter(
-                booking=booking,
+                **payment_lookup,
                 user=request.user,
                 status="created",
             ).exclude(
@@ -98,11 +147,11 @@ def create_payment_order(request):
                 })
 
             payment = Payment.objects.create(
-                booking=booking,
+                **payment_lookup,
                 user=request.user,
-                amount=booking.advance_amount,
+                amount=payable_amount,
                 currency="INR",
-                receipt=f"booking-{booking.id}-{uuid.uuid4().hex[:8]}",
+                receipt=f"{receipt_prefix}-{uuid.uuid4().hex[:8]}",
                 status="created",
             )
 
@@ -122,19 +171,23 @@ def create_payment_order(request):
     except Booking.DoesNotExist:
         return Response(
             {"detail": "Booking not found."},
-            status=status.HTTP_404_NOT_FOUND
+            status=status.HTTP_404_NOT_FOUND,
+        )
+    except WaterparkBooking.DoesNotExist:
+        return Response(
+            {"detail": "Waterpark booking not found."},
+            status=status.HTTP_404_NOT_FOUND,
         )
     except PaymentConfigurationError as exc:
         return Response(
             {"detail": str(exc)},
-            status=status.HTTP_503_SERVICE_UNAVAILABLE
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
     except Exception:
         return Response(
             {"detail": "Unable to create payment order. Please try again."},
-            status=status.HTTP_502_BAD_GATEWAY
+            status=status.HTTP_502_BAD_GATEWAY,
         )
-
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
@@ -146,7 +199,8 @@ def verify_payment(request):
 
     try:
         payment = Payment.objects.select_related(
-            "booking"
+            "booking",
+            "waterpark_booking",
         ).get(
             pk=payment_id,
             user=request.user,
@@ -160,7 +214,7 @@ def verify_payment(request):
         ):
             return Response(
                 {"detail": "Payment signature verification failed."},
-                status=status.HTTP_400_BAD_REQUEST
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
         provider_data = fetch_provider_payment(provider_payment_id)
@@ -168,50 +222,61 @@ def verify_payment(request):
         if provider_data.get("id") != provider_payment_id:
             return Response(
                 {"detail": "Payment ID mismatch."},
-                status=status.HTTP_400_BAD_REQUEST
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
         if provider_data.get("order_id") != order_id:
             return Response(
                 {"detail": "Payment order mismatch."},
-                status=status.HTTP_400_BAD_REQUEST
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
+        is_waterpark_payment = payment.waterpark_booking_id is not None
         payment = confirm_captured_payment(payment, provider_data)
 
         if payment.status == "late_paid_review":
+            detail = (
+                "Payment received but requires waterpark review."
+                if is_waterpark_payment
+                else "Payment received but requires hotel review."
+            )
             return Response({
                 "verified": True,
                 "status": payment.status,
-                "detail": "Payment received but requires hotel review.",
+                "detail": detail,
             })
 
         if payment.status != "captured":
             return Response(
                 {"detail": "Payment has not been captured."},
-                status=status.HTTP_400_BAD_REQUEST
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
+        detail = (
+            "Payment verified and waterpark booking confirmed."
+            if is_waterpark_payment
+            else "Payment verified and booking confirmed."
+        )
         return Response({
             "verified": True,
             "status": payment.status,
-            "detail": "Payment verified and booking confirmed.",
+            "detail": detail,
         })
 
     except Payment.DoesNotExist:
         return Response(
             {"detail": "Payment record not found."},
-            status=status.HTTP_404_NOT_FOUND
+            status=status.HTTP_404_NOT_FOUND,
         )
     except PaymentConfigurationError as exc:
         return Response(
             {"detail": str(exc)},
-            status=status.HTTP_503_SERVICE_UNAVAILABLE
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
     except Exception:
         return Response(
             {"detail": "Unable to verify payment. Contact support."},
-            status=status.HTTP_400_BAD_REQUEST
+            status=status.HTTP_400_BAD_REQUEST,
         )
 
 
@@ -322,7 +387,7 @@ def razorpay_webhook(request):
 
             else:
                 refund = RefundRequest.objects.select_related(
-                    "payment", "requester", "payment__booking"
+                    "payment", "requester", "payment__booking", "payment__waterpark_booking"
                 ).filter(provider_refund_id=provider_refund_id).first()
 
                 # The refund creation response may not yet have stored the
@@ -337,7 +402,7 @@ def razorpay_webhook(request):
                 if refund is None and refund_request_id is not None:
                     try:
                         refund = RefundRequest.objects.select_related(
-                            "payment", "requester", "payment__booking"
+                            "payment", "requester", "payment__booking", "payment__waterpark_booking"
                         ).filter(
                             pk=int(refund_request_id),
                             payment__provider_payment_id=provider_payment_id,

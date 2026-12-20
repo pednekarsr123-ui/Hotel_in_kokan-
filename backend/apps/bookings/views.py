@@ -1,8 +1,8 @@
 
-from datetime import date, timedelta
+from datetime import datetime, time, timedelta
 
 from django.db import transaction
-from django.db.models import Q, Sum
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 
@@ -19,11 +19,10 @@ from rest_framework.response import Response
 from apps.hotels.models import Room
 
 from .models import Booking, Notification
-from .hold_utils import (
-    expire_booking_holds,
-    get_payment_hold_minutes
-)
+from .hold_utils import expire_booking_holds
 from .serializers import BookingSerializer, NotificationSerializer
+from .inventory import get_room_availability
+from .visibility import hidden_record_ids
 
 
 class BookingViewSet(viewsets.ModelViewSet):
@@ -48,11 +47,15 @@ class BookingViewSet(viewsets.ModelViewSet):
         user = self.request.user
 
         if user.is_staff:
-            return queryset
+            queryset = queryset
+        else:
+            queryset = queryset.filter(
+                Q(user=user) | Q(hotel__owner=user)
+            ).distinct()
 
-        return queryset.filter(
-            Q(user=user) | Q(hotel__owner=user)
-        ).distinct()
+        return queryset.exclude(
+            pk__in=hidden_record_ids(user, "booking")
+        )
 
     def create(self, request, *args, **kwargs):
         with transaction.atomic():
@@ -77,7 +80,10 @@ class BookingViewSet(viewsets.ModelViewSet):
             serializer = self.get_serializer(data=request.data)
             serializer.is_valid(raise_exception=True)
 
-            booking = serializer.save(user=request.user)
+            booking = serializer.save(
+                user=request.user,
+                owner_response_due_at=timezone.now() + timedelta(hours=24)
+            )
             owner = booking.hotel.owner
 
             if owner:
@@ -92,6 +98,8 @@ class BookingViewSet(viewsets.ModelViewSet):
                         f"Check-in: {booking.check_in}. "
                         f"Check-out: {booking.check_out}. "
                         f"Rooms requested: {booking.room_count}. "
+                        f"Owner response due: "
+                        f"{timezone.localtime(booking.owner_response_due_at):%d %b %Y, %I:%M %p}. "
                         f"Guest: {request.user.username}."
                     )
                 )
@@ -181,6 +189,10 @@ class BookingViewSet(viewsets.ModelViewSet):
                 hotel__owner=request.user
             )
 
+        queryset = queryset.exclude(
+            pk__in=hidden_record_ids(request.user, "booking")
+        )
+
         return Response(
             self.get_serializer(queryset, many=True).data
         )
@@ -217,7 +229,7 @@ class BookingViewSet(viewsets.ModelViewSet):
                 "detail": "Enter valid dates in YYYY-MM-DD format."
             })
 
-        if check_in < date.today():
+        if check_in < timezone.localdate():
             raise ValidationError({
                 "check_in": "Check-in cannot be in the past."
             })
@@ -259,25 +271,10 @@ class BookingViewSet(viewsets.ModelViewSet):
                 "message": "This room is currently inactive."
             })
 
-        now = timezone.now()
-
-        booked_rooms = Booking.objects.filter(
-            room=room,
-            check_in__lt=check_out,
-            check_out__gt=check_in
-        ).filter(
-            Q(status="confirmed") |
-            Q(
-                status="awaiting_payment",
-                hold_expires_at__gt=now
-            )
-        ).aggregate(
-            total=Sum("room_count")
-        )["total"] or 0
-
-        available_rooms = max(
-            room.total_rooms - booked_rooms,
-            0
+        booked_rooms, available_rooms = get_room_availability(
+            room,
+            check_in,
+            check_out,
         )
 
         return Response({
@@ -335,24 +332,15 @@ class BookingViewSet(viewsets.ModelViewSet):
                 })
 
             now = timezone.now()
+            booked_rooms, available_rooms = get_room_availability(
+                room,
+                booking.check_in,
+                booking.check_out,
+                exclude_booking_id=booking.pk,
+                now=now,
+            )
 
-            overlapping = Booking.objects.filter(
-                room=room,
-                check_in__lt=booking.check_out,
-                check_out__gt=booking.check_in
-            ).filter(
-                Q(status="confirmed") |
-                Q(
-                    status="awaiting_payment",
-                    hold_expires_at__gt=now
-                )
-            ).exclude(pk=booking.pk)
-
-            booked_rooms = overlapping.aggregate(
-                total=Sum("room_count")
-            )["total"] or 0
-
-            if booked_rooms + booking.room_count > room.total_rooms:
+            if booking.room_count > available_rooms:
                 raise ValidationError({
                     "room": (
                         "There are not enough rooms available "
@@ -360,12 +348,36 @@ class BookingViewSet(viewsets.ModelViewSet):
                     )
                 })
 
-            hold_minutes = get_payment_hold_minutes()
+            # Payment deadline rules:
+            # More than 6 days before check-in: 5 days from approval.
+            # 6 days or less: 10:00 AM on the check-in date.
+            if (booking.check_in - timezone.localdate(now)).days > 6:
+                payment_deadline = now + timedelta(days=5)
+            else:
+                local_deadline = datetime.combine(
+                    booking.check_in,
+                    time(hour=10, minute=0)
+                )
+                payment_deadline = timezone.make_aware(
+                    local_deadline,
+                    timezone.get_current_timezone()
+                )
+
+            if payment_deadline <= now:
+                return Response(
+                    {
+                        "detail": (
+                            "This booking cannot be approved because "
+                            "the payment deadline of 10:00 AM on the "
+                            "check-in date has already passed. "
+                            "The booking remains pending."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
 
             booking.status = "awaiting_payment"
-            booking.hold_expires_at = now + timedelta(
-                minutes=hold_minutes
-            )
+            booking.hold_expires_at = payment_deadline
 
             booking.save(update_fields=[
                 "status",
@@ -381,10 +393,11 @@ class BookingViewSet(viewsets.ModelViewSet):
                     f"Your booking #{booking.id} at "
                     f"{booking.hotel.name} has been approved. "
                     f"Your room is temporarily held until "
-                    f"{timezone.localtime(booking.hold_expires_at).strftime('%d %b %Y, %I:%M %p')}. "
+                    f"{timezone.localtime(payment_deadline).strftime('%d %b %Y, %I:%M %p')}. "
                     f"Your 50% advance payment is "
-                    f"₹{booking.advance_amount}. "
-                    f"Complete payment within {hold_minutes} minutes."
+                    f"INR {booking.advance_amount}. "
+                    f"Complete payment by this deadline to confirm "
+                    f"your booking."
                 )
             )
 
@@ -536,9 +549,13 @@ class NotificationViewSet(
     def get_queryset(self):
         return Notification.objects.filter(
             recipient=self.request.user
+        ).exclude(
+            pk__in=hidden_record_ids(self.request.user, "notification")
         ).select_related(
-            "booking",
-            "booking__hotel"
+            "booking", "booking__hotel",
+            "waterpark_booking", "waterpark_booking__package",
+            "waterpark_booking__slot", "hall_booking",
+            "hall_booking__hall", "hall_booking__slot",
         ).order_by("-created_at")
 
     @action(detail=True, methods=["post"])

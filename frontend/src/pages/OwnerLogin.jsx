@@ -1,6 +1,6 @@
-
-import React, { useState } from "react";
+﻿import React, { useState } from "react";
 import { api } from "../services/api";
+import { showToast } from "../components/ToastViewport";
 import "./OwnerLogin.css";
 
 export default function OwnerLogin() {
@@ -33,7 +33,7 @@ export default function OwnerLogin() {
     setLoading(true);
 
     try {
-      await api.login({
+      await api.ownerLogin({
         username: form.username.trim(),
         password: form.password,
       });
@@ -42,15 +42,24 @@ export default function OwnerLogin() {
 
       if (!user.is_owner && !user.is_admin) {
         await api.logout();
-        setError(
-          "This account has no assigned hotel. Please contact the administrator."
+
+        showToast(
+          "This account has no assigned hotel. Please contact the administrator.",
+          "warning",
+          { title: "Owner access unavailable", duration: 8000 }
         );
         return;
       }
 
+      showToast("Welcome to your management dashboard.", "success");
+
       window.location.hash = "owner";
     } catch (err) {
-      setError(err.message || "Owner login failed.");
+      showToast(
+        err.message || "Owner login failed.",
+        "error",
+        { title: "Owner login failed", duration: 7000 }
+      );
     } finally {
       setLoading(false);
     }
@@ -134,6 +143,7 @@ export default function OwnerLogin() {
         <div className="owner-login-footer">
           <span>Authorized owner access only</span>
           <a href="#login">Customer Login</a>
+          <a href="#home">Back to Home</a>
         </div>
       </section>
     </main>

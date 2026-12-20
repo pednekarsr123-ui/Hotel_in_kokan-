@@ -1,4 +1,6 @@
+﻿import logging
 from decimal import Decimal, InvalidOperation
+from datetime import timedelta
 
 from django.db import transaction
 from django.db.models import Q, Sum
@@ -12,8 +14,43 @@ from django.utils import timezone
 
 
 from .models import Payment, RefundRequest
+from apps.waterpark.permissions import is_waterpark_manager
+from .visibility import hidden_record_ids
 from .payment_utils import get_razorpay_credentials
 from .refund_utils import submit_or_refresh_provider_refund, RefundProcessingError
+
+logger = logging.getLogger(__name__)
+def _booking_details(payment):
+    if payment.waterpark_booking_id:
+        booking = payment.waterpark_booking
+        slot = booking.slot
+        return {
+            "booking_type": "waterpark",
+            "booking_id": booking.pk,
+            "hotel_name": None,
+            "waterpark_booking_id": booking.pk,
+            "waterpark_reference": str(booking.reference),
+            "package_name": booking.package.name,
+            "ticket_count": booking.ticket_count,
+            "slot_date": slot.date,
+            "slot_start_time": slot.start_time,
+            "slot_end_time": slot.end_time,
+        }
+
+    booking = payment.booking
+    return {
+        "booking_type": "hotel",
+        "booking_id": booking.pk,
+        "hotel_name": booking.hotel.name,
+        "waterpark_booking_id": None,
+        "waterpark_reference": None,
+        "package_name": None,
+        "ticket_count": None,
+        "slot_date": None,
+        "slot_start_time": None,
+        "slot_end_time": None,
+    }
+
 
 
 RESERVED_REFUND_STATUSES = [
@@ -32,6 +69,9 @@ def refund_requests(request):
             "payment",
             "payment__booking",
             "payment__booking__hotel",
+            "payment__waterpark_booking",
+            "payment__waterpark_booking__package",
+            "payment__waterpark_booking__slot",
             "requester",
             "reviewed_by",
         )
@@ -39,10 +79,14 @@ def refund_requests(request):
         user = request.user
 
         if not (user.is_staff or user.is_superuser):
-            queryset = queryset.filter(
-                Q(requester=user)
-                | Q(payment__booking__hotel__owner=user)
-            )
+            access_filter = Q(requester=user) | Q(payment__booking__hotel__owner=user)
+            if is_waterpark_manager(user):
+                access_filter |= Q(payment__waterpark_booking__isnull=False)
+            queryset = queryset.filter(access_filter)
+
+        queryset = queryset.exclude(
+            pk__in=hidden_record_ids(user, "refund")
+        )
 
         results = []
 
@@ -50,13 +94,13 @@ def refund_requests(request):
             results.append({
                 "id": refund.id,
                 "payment_id": refund.payment_id,
-                "booking_id": refund.payment.booking_id,
-                "hotel_name": refund.payment.booking.hotel.name,
+                **_booking_details(refund.payment),
                 "requester_id": refund.requester_id,
                 "requester_name": refund.requester.username,
                 "amount": str(refund.amount),
                 "reason": refund.reason,
                 "status": refund.status,
+                "provider_refund_id": refund.provider_refund_id,
                 "review_notes": refund.review_notes,
                 "requested_at": refund.requested_at,
                 "reviewed_at": refund.reviewed_at,
@@ -127,7 +171,7 @@ def refund_requests(request):
 
     try:
         with transaction.atomic():
-            payment = Payment.objects.select_for_update().get(
+            payment = Payment.objects.select_related("booking", "waterpark_booking").select_for_update(of=("self",)).get(
                 pk=payment_id,
                 user=request.user,
             )
@@ -135,6 +179,29 @@ def refund_requests(request):
             if payment.status != "captured":
                 return Response(
                     {"detail": "Refunds can only be requested for captured payments."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            related_booking = (
+                payment.waterpark_booking
+                if payment.waterpark_booking_id
+                else payment.booking
+            )
+            if related_booking is None:
+                return Response(
+                    {"error": "The payment is not linked to a valid booking."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            refund_deadline = related_booking.created_at + timedelta(days=5)
+            if timezone.now() > refund_deadline:
+                return Response(
+                    {
+                        "detail": (
+                            "Refund requests must be submitted within "
+                            "5 days of the booking date."
+                        )
+                    },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
@@ -206,20 +273,28 @@ def refund_requests(request):
 
 def _owner_refund_queryset(user):
     queryset = RefundRequest.objects.select_related(
-        "payment", "payment__booking", "payment__booking__hotel",
-        "requester", "reviewed_by",
-    )
+            "payment",
+            "payment__booking",
+            "payment__booking__hotel",
+            "payment__waterpark_booking",
+            "payment__waterpark_booking__package",
+            "payment__waterpark_booking__slot",
+            "requester",
+            "reviewed_by",
+        )
     if user.is_staff or user.is_superuser:
         return queryset
-    return queryset.filter(payment__booking__hotel__owner=user)
+    access_filter = Q(payment__booking__hotel__owner=user)
+    if is_waterpark_manager(user):
+        access_filter |= Q(payment__waterpark_booking__isnull=False)
+    return queryset.filter(access_filter)
 
 
 def _refund_payload(refund):
     return {
         "id": refund.pk,
         "payment_id": refund.payment_id,
-        "booking_id": refund.payment.booking_id,
-        "hotel_name": refund.payment.booking.hotel.name,
+        **_booking_details(refund.payment),
         "amount": str(refund.amount),
         "reason": refund.reason,
         "status": refund.status,
@@ -227,6 +302,7 @@ def _refund_payload(refund):
         "requested_at": refund.requested_at,
         "reviewed_at": refund.reviewed_at,
         "processed_at": refund.processed_at,
+        "provider_refund_id": refund.provider_refund_id,
         "requester_id": refund.requester_id,
     }
 
@@ -293,7 +369,16 @@ def process_owner_refund(request, refund_id):
         updated = submit_or_refresh_provider_refund(refund)
     except RefundProcessingError as exc:
         return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-    except Exception:
+    except Exception as exc:
+        logger.error(
+            "Unexpected refund processing error for refund_id=%s; exception_type=%s",
+            refund.pk,
+            type(exc).__name__,
+            exc_info=True,
+        )
         return Response({"detail": "Provider processing failed. Check server logs before retrying."},
                         status=status.HTTP_502_BAD_GATEWAY)
     return Response(_refund_payload(updated), status=status.HTTP_200_OK)
+
+
+

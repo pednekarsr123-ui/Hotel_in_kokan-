@@ -126,3 +126,96 @@ class HotelOwnerBookingAccessTests(APITestCase):
 
         self.booking_one.refresh_from_db()
         self.assertEqual(self.booking_one.status, "pending")
+
+
+    def test_owner_can_create_room_for_own_hotel(self):
+        self.client.force_authenticate(self.owner_one)
+        response = self.client.post(
+            "/api/rooms/",
+            {
+                "hotel": self.hotel_one.id,
+                "name": "New Garden Room",
+                "description": "A new room for owner one",
+                "price_per_night": "2200.00",
+                "max_guests": 3,
+                "total_rooms": 2,
+                "amenities": ["Wi-Fi", "Hot Water"],
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(
+            Room.objects.filter(
+                hotel=self.hotel_one,
+                name="New Garden Room",
+                total_rooms=2,
+            ).exists()
+        )
+
+    def test_owner_cannot_create_room_for_another_owners_hotel(self):
+        self.client.force_authenticate(self.owner_one)
+        response = self.client.post(
+            "/api/rooms/",
+            {
+                "hotel": self.hotel_two.id,
+                "name": "Unauthorized Room",
+                "price_per_night": "2000.00",
+                "max_guests": 2,
+                "total_rooms": 1,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(Room.objects.filter(name="Unauthorized Room").exists())
+
+    def test_owner_cannot_edit_another_owners_room(self):
+        self.client.force_authenticate(self.owner_one)
+        response = self.client.patch(
+            f"/api/rooms/{self.room_two.id}/",
+            {"name": "Unauthorized Edit"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 404)
+        self.room_two.refresh_from_db()
+        self.assertEqual(self.room_two.name, "Room Two")
+
+    def test_owner_can_edit_own_room_inventory(self):
+        self.client.force_authenticate(self.owner_one)
+        response = self.client.patch(
+            f"/api/rooms/{self.room_one.id}/",
+            {"total_rooms": 4, "price_per_night": "1750.00"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.room_one.refresh_from_db()
+        self.assertEqual(self.room_one.total_rooms, 4)
+        self.assertEqual(str(self.room_one.price_per_night), "1750.00")
+
+    def test_customer_cannot_create_room(self):
+        self.client.force_authenticate(self.customer)
+        response = self.client.post(
+            "/api/rooms/",
+            {
+                "hotel": self.hotel_one.id,
+                "name": "Customer Room",
+                "price_per_night": "1500.00",
+                "max_guests": 2,
+                "total_rooms": 1,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(Room.objects.filter(name="Customer Room").exists())
+
+    def test_deactivating_room_preserves_existing_booking(self):
+        self.client.force_authenticate(self.owner_one)
+        response = self.client.patch(
+            f"/api/rooms/{self.room_one.id}/",
+            {"is_active": False},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.room_one.refresh_from_db()
+        self.booking_one.refresh_from_db()
+        self.assertFalse(self.room_one.is_active)
+        self.assertEqual(self.booking_one.room_id, self.room_one.id)

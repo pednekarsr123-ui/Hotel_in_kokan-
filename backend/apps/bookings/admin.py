@@ -1,4 +1,4 @@
-﻿
+
 from django.contrib import admin, messages
 from django.utils import timezone
 
@@ -9,6 +9,8 @@ from .models import (
     PaymentWebhookEvent,
     RefundRequest,
 )
+from .payment_utils import get_razorpay_credentials
+from .refund_utils import submit_or_refresh_provider_refund
 
 
 @admin.register(Booking)
@@ -101,6 +103,7 @@ class RefundRequestAdmin(admin.ModelAdmin):
         "status",
         "requested_at",
         "reviewed_by",
+        "provider_refund_id",
     )
 
     list_filter = (
@@ -112,6 +115,7 @@ class RefundRequestAdmin(admin.ModelAdmin):
         "requester__username",
         "payment__provider_payment_id",
         "payment__provider_order_id",
+        "provider_refund_id",
         "reason",
     )
 
@@ -134,6 +138,7 @@ class RefundRequestAdmin(admin.ModelAdmin):
     actions = (
         "approve_refund_requests",
         "reject_refund_requests",
+        "process_approved_refunds",
     )
 
     def can_review_refunds(self, request):
@@ -176,7 +181,7 @@ class RefundRequestAdmin(admin.ModelAdmin):
             self.message_user(
                 request,
                 f"{count} refund request(s) approved. "
-                "No payment provider refund was initiated.",
+                "No provider refund has been initiated yet.",
                 level=messages.SUCCESS,
             )
 
@@ -242,6 +247,128 @@ class RefundRequestAdmin(admin.ModelAdmin):
             self.message_user(
                 request,
                 "No pending refund requests were eligible for rejection.",
+                level=messages.WARNING,
+            )
+
+    @admin.action(
+        description="Process approved refunds through Razorpay Test Mode"
+    )
+    def process_approved_refunds(self, request, queryset):
+        if not self.can_review_refunds(request):
+            self.message_user(
+                request,
+                "You do not have permission to process refunds.",
+                level=messages.ERROR,
+            )
+            return
+
+        # REFUND_ADMIN_TEST_MODE_GUARD
+        try:
+            key_id, _key_secret = get_razorpay_credentials()
+        except Exception:
+            self.message_user(
+                request,
+                "Razorpay credentials are not configured. No refunds were processed.",
+                level=messages.ERROR,
+            )
+            return
+
+        if not isinstance(key_id, str) or not key_id.startswith("rzp_test_"):
+            self.message_user(
+                request,
+                "Refund processing is locked to Razorpay Test Mode in this phase. No refunds were processed.",
+                level=messages.ERROR,
+            )
+            return
+
+        eligible = queryset.filter(
+            status__in=("approved", "processing")
+        ).exclude(
+            requester=request.user
+        )
+
+        excluded_self = queryset.filter(
+            status__in=("approved", "processing"),
+            requester=request.user,
+        ).count()
+
+        refund_ids = list(
+            eligible.values_list("pk", flat=True)
+        )
+
+        succeeded_count = 0
+        processing_count = 0
+        failed_count = 0
+        error_count = 0
+
+        for refund_id in refund_ids:
+            try:
+                refund = (
+                    RefundRequest.objects
+                    .select_related("payment")
+                    .get(pk=refund_id)
+                )
+
+                result = submit_or_refresh_provider_refund(refund)
+
+                if result.status == "succeeded":
+                    succeeded_count += 1
+
+                elif result.status == "processing":
+                    processing_count += 1
+
+                elif result.status == "failed":
+                    failed_count += 1
+
+                self.message_user(
+                    request,
+                    (
+                        f"Refund #{result.pk}: "
+                        f"{result.status.upper()}."
+                    ),
+                    level=(
+                        messages.SUCCESS
+                        if result.status == "succeeded"
+                        else messages.WARNING
+                    ),
+                )
+
+            except Exception as exc:
+                error_count += 1
+
+                self.message_user(
+                    request,
+                    (
+                        f"Refund #{refund_id} could not be processed: "
+                        f"{type(exc).__name__}: {str(exc)[:250]}"
+                    ),
+                    level=messages.ERROR,
+                )
+
+        self.message_user(
+            request,
+            (
+                "Refund processing summary — "
+                f"Succeeded: {succeeded_count}, "
+                f"Processing: {processing_count}, "
+                f"Failed: {failed_count}, "
+                f"Errors: {error_count}."
+            ),
+            level=messages.INFO,
+        )
+
+        if excluded_self:
+            self.message_user(
+                request,
+                f"{excluded_self} request(s) skipped because "
+                "reviewers cannot process their own requests.",
+                level=messages.WARNING,
+            )
+
+        if not refund_ids and not excluded_self:
+            self.message_user(
+                request,
+                "No approved or processing refunds were selected.",
                 level=messages.WARNING,
             )
 

@@ -1973,3 +1973,56 @@ footer small {
   outline-offset: 5px;
   border-radius: 3px;
 }
+
+/* Error Boundary */
+
+.error-boundary {
+  max-width: 1150px;
+  margin: 60px auto;
+  padding: 40px 20px;
+  text-align: center;
+  background: white;
+  border-radius: 18px;
+  border: 1px solid #e8e8df;
+}
+
+.error-boundary h2 {
+  font-family: "Playfair Display", serif;
+  font-size: 32px;
+  color: #20372e;
+  margin-bottom: 16px;
+}
+
+.error-boundary p {
+  color: #77827a;
+  margin-bottom: 25px;
+  line-height: 1.7;
+}
+
+.error-boundary-reset {
+  background: var(--green);
+  color: white;
+  border: none;
+  border-radius: 40px;
+  padding: 13px 28px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  margin-right: 12px;
+  transition: background 0.25s ease;
+}
+
+.error-boundary-reset:hover {
+  background: var(--gold);
+}
+
+.error-boundary-home {
+  color: #a17d4f;
+  font-size: 13px;
+  font-weight: 700;
+  transition: color 0.25s ease;
+}
+
+.error-boundary-home:hover {
+  color: var(--gold);
+}

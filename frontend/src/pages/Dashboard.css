@@ -613,6 +613,43 @@
   color: #9a6718;
 }
 
+/* Review Section */
+
+.dashboard-review-section {
+  margin-top: 10px;
+}
+
+.dashboard-review-form {
+  margin-top: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 25px;
+}
+
+.dashboard-review-booking-card {
+  background: #fff;
+  border: 1px solid #e5e8e1;
+  border-radius: 10px;
+  padding: 25px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+}
+
+.dashboard-review-booking-info h4 {
+  margin: 0 0 5px;
+  color: #294b38;
+  font-family: Georgia, serif;
+  font-size: 18px;
+}
+
+.dashboard-review-booking-info p {
+  margin: 0;
+  color: #788177;
+  font-size: 13px;
+}
+
 @media (max-width: 700px) {
   .dashboard-payment-card,
   .dashboard-refund-card {
@@ -639,4 +676,34 @@
     flex-direction: row;
     align-items: center;
   }
+}
+
+
+.dashboard-record-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+
+.dashboard-clear-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #d9c9b8;
+  border-radius: 30px;
+  padding: 9px 15px;
+  background: #fffaf4;
+  color: #76563d;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.dashboard-clear-button:hover {
+  background: #f4eadf;
+}
+
+.dashboard-clear-button:disabled {
+  opacity: 0.55;
+  cursor: wait;
 }

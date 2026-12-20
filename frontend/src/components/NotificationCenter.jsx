@@ -1,6 +1,6 @@
-
-import React, { useEffect, useState } from "react";
+﻿import React, { useEffect, useState } from "react";
 import { api } from "../services/api";
+import { showToast } from "./ToastViewport";
 import "./NotificationCenter.css";
 
 export default function NotificationCenter() {
@@ -8,6 +8,7 @@ export default function NotificationCenter() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [processing, setProcessing] = useState(false);
+  const [clearingId, setClearingId] = useState(null);
 
   async function loadNotifications() {
     try {
@@ -34,8 +35,38 @@ export default function NotificationCenter() {
           item.id === id ? { ...item, is_read: true } : item
         )
       );
+
+      showToast("Notification marked as read.", "success", {
+        title: "Updated",
+      });
     } catch (err) {
-      setError(err.message || "Unable to update notification.");
+      showToast(
+        err.message || "Unable to update notification.",
+        "error",
+        { title: "Update failed", duration: 7000 }
+      );
+    }
+  }
+
+  async function clearNotification(id) {
+    setClearingId(id);
+    setError("");
+
+    try {
+      await api.hideDashboardRecord("notification", id);
+      setNotifications(current => current.filter(item => item.id !== id));
+
+      showToast("Notification cleared from your dashboard.", "success", {
+        title: "Notification cleared",
+      });
+    } catch (err) {
+      showToast(
+        err.message || "Unable to clear notification.",
+        "error",
+        { title: "Unable to clear notification", duration: 7000 }
+      );
+    } finally {
+      setClearingId(null);
     }
   }
 
@@ -49,8 +80,16 @@ export default function NotificationCenter() {
       setNotifications(current =>
         current.map(item => ({ ...item, is_read: true }))
       );
+
+      showToast("All notifications have been marked as read.", "success", {
+        title: "All caught up",
+      });
     } catch (err) {
-      setError(err.message || "Unable to update notifications.");
+      showToast(
+        err.message || "Unable to update notifications.",
+        "error",
+        { title: "Update failed", duration: 7000 }
+      );
     } finally {
       setProcessing(false);
     }
@@ -86,7 +125,7 @@ export default function NotificationCenter() {
       </div>
 
       {error && (
-        <div className="notification-error">
+        <div className="notification-error" role="alert">
           {error}
         </div>
       )}
@@ -128,14 +167,24 @@ export default function NotificationCenter() {
                 </div>
               </div>
 
-              {!item.is_read && (
+              <div className="notification-item-actions">
+                {!item.is_read && (
+                  <button
+                    className="notification-read-button"
+                    onClick={() => markRead(item.id)}
+                  >
+                    Mark read
+                  </button>
+                )}
+
                 <button
-                  className="notification-read-button"
-                  onClick={() => markRead(item.id)}
+                  className="notification-read-button notification-clear-button"
+                  onClick={() => clearNotification(item.id)}
+                  disabled={clearingId === item.id}
                 >
-                  Mark read
+                  {clearingId === item.id ? "Clearing..." : "Clear"}
                 </button>
-              )}
+              </div>
             </article>
           ))}
         </div>

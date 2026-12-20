@@ -1,12 +1,27 @@
 
 from pathlib import Path
 from decouple import config, Csv
+from django.core.exceptions import ImproperlyConfigured
 import dj_database_url
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-SECRET_KEY = config("SECRET_KEY", default="unsafe-development-key-change-this")
 DEBUG = config("DEBUG", default=False, cast=bool)
+SECRET_KEY = config("SECRET_KEY", default="").strip()
+
+if not SECRET_KEY:
+    if DEBUG:
+        # Local-only fallback. Production must always provide a unique key.
+        SECRET_KEY = "unsafe-development-key-change-this"
+    else:
+        raise ImproperlyConfigured(
+            "SECRET_KEY must be configured when DEBUG=False."
+        )
+
+if not DEBUG and SECRET_KEY == "unsafe-development-key-change-this":
+    raise ImproperlyConfigured(
+        "The development SECRET_KEY cannot be used in production."
+    )
 
 ALLOWED_HOSTS = config(
     "ALLOWED_HOSTS",
@@ -28,9 +43,12 @@ INSTALLED_APPS = [
     "apps.destinations",
     "apps.packages",
     "apps.activities",
-    "apps.bookings",
+    "apps.bookings.apps.BookingsConfig",
     "apps.blogs",
     "apps.partners",
+    "apps.reviews",
+    "apps.waterpark.apps.WaterparkConfig",
+    "apps.weddinghall.apps.WeddingHallConfig",
 ]
 
 MIDDLEWARE = [
@@ -172,6 +190,8 @@ REST_FRAMEWORK = {
         "user": "2000/hour",
         "login": "5/hour",
         "register": "3/hour",
+        "password_reset": "5/hour",
+        "partner_enquiry": "5/hour",
     },
     "EXCEPTION_HANDLER": "config.exceptions.custom_exception_handler",
 }
@@ -192,7 +212,7 @@ SECURE_REFERRER_POLICY = "same-origin"
 SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
 SECURE_BROWSER_XSS_FILTER = True
 
-SECURE_SSL_REDIRECT = config("SECURE_SSL_REDIRECT", default=False, cast=bool)
+SECURE_SSL_REDIRECT = config("SECURE_SSL_REDIRECT", default=not DEBUG, cast=bool)
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 SECURE_HSTS_SECONDS = config(
     "SECURE_HSTS_SECONDS",
@@ -228,3 +248,44 @@ BOOKING_PAYMENT_HOLD_MINUTES = config(
     default=30,
     cast=int,
 )
+
+
+# Email configuration (Gmail SMTP)
+EMAIL_BACKEND = config(
+    "EMAIL_BACKEND",
+    default="django.core.mail.backends.smtp.EmailBackend",
+)
+
+EMAIL_HOST = config("EMAIL_HOST", default="smtp.gmail.com")
+EMAIL_PORT = config("EMAIL_PORT", default=587, cast=int)
+EMAIL_USE_TLS = config("EMAIL_USE_TLS", default=True, cast=bool)
+
+EMAIL_HOST_USER = config("EMAIL_HOST_USER", default="")
+EMAIL_HOST_PASSWORD = config("EMAIL_HOST_PASSWORD", default="")
+
+DEFAULT_FROM_EMAIL = config(
+    "DEFAULT_FROM_EMAIL",
+    default="Hotel in Konkan <pednekarsr123@gmail.com>",
+)
+
+EMAIL_TIMEOUT = 20
+
+
+# Send in-app booking/payment/review/refund notifications by email only after
+# the operator explicitly enables and verifies the transactional mail provider.
+SEND_TRANSACTIONAL_NOTIFICATION_EMAILS = config(
+    "SEND_TRANSACTIONAL_NOTIFICATION_EMAILS",
+    default=False,
+    cast=bool,
+)
+
+# MSG91 SMS remains disabled until an authorized business representative
+# completes account, sender ID and Indian DLT template setup.
+SEND_TRANSACTIONAL_NOTIFICATION_SMS = config(
+    "SEND_TRANSACTIONAL_NOTIFICATION_SMS", default=False, cast=bool,
+)
+MSG91_AUTH_KEY = config("MSG91_AUTH_KEY", default="")
+MSG91_FLOW_ID = config("MSG91_FLOW_ID", default="")
+MSG91_SENDER_ID = config("MSG91_SENDER_ID", default="")
+MSG91_TIMEOUT = config("MSG91_TIMEOUT", default=10, cast=int)
+

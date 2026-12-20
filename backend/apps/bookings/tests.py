@@ -243,6 +243,29 @@ class BookingInventoryTests(APITestCase):
         self.assertTrue(response.data["available"])
         self.assertEqual(response.data["available_rooms"], 1)
 
+    def test_availability_uses_maximum_simultaneous_occupancy(self):
+        self.room.total_rooms = 2
+        self.room.save(update_fields=["total_rooms"])
+
+        middle_date = self.check_in + timedelta(days=1)
+        self.create_booking(
+            check_in=self.check_in,
+            check_out=middle_date,
+            status="confirmed"
+        )
+        self.create_booking(
+            check_in=middle_date,
+            check_out=self.check_out,
+            status="confirmed"
+        )
+
+        response = self.availability()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["booked_rooms"], 1)
+        self.assertEqual(response.data["available_rooms"], 1)
+        self.assertTrue(response.data["available"])
+
     def test_cancelled_booking_releases_inventory(self):
         booking = self.create_booking(status="confirmed")
 
@@ -289,6 +312,102 @@ class BookingInventoryTests(APITestCase):
 
         second_booking.refresh_from_db()
         self.assertEqual(second_booking.check_in, self.check_out)
+
+    def test_booking_create_with_past_check_in_rejected(self):
+        past_date = date.today() - timedelta(days=1)
+        response = self.client.post(
+            "/api/bookings/",
+            self.booking_payload(
+                check_in=past_date,
+                check_out=past_date + timedelta(days=2),
+            ),
+            format="json",
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+        self.assertEqual(Booking.objects.count(), 0)
+
+    def test_booking_create_with_same_check_in_and_check_out_rejected(self):
+        same_date = date.today() + timedelta(days=5)
+        response = self.client.post(
+            "/api/bookings/",
+            self.booking_payload(
+                check_in=same_date,
+                check_out=same_date,
+            ),
+            format="json",
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+        self.assertEqual(Booking.objects.count(), 0)
+
+    def test_booking_create_with_check_out_before_check_in_rejected(self):
+        future = date.today() + timedelta(days=10)
+        response = self.client.post(
+            "/api/bookings/",
+            self.booking_payload(
+                check_in=future + timedelta(days=2),
+                check_out=future,
+            ),
+            format="json",
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+        self.assertEqual(Booking.objects.count(), 0)
+
+    def test_booking_room_count_exceeds_inventory_rejected(self):
+        response = self.client.post(
+            "/api/bookings/",
+            {
+                "hotel": self.hotel.id,
+                "room": self.room.id,
+                "check_in": self.check_in.isoformat(),
+                "check_out": self.check_out.isoformat(),
+                "guests": 2,
+                "room_count": 999,
+                "customer_note": "Too many rooms",
+            },
+            format="json",
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+        self.assertEqual(Booking.objects.count(), 0)
+
+    def test_customer_can_view_own_bookings_only(self):
+        self.create_booking()
+        other_user = User.objects.create_user(
+            username="othercustomer",
+            email="other@example.com",
+            password="TestPassword123!"
+        )
+
+        Booking.objects.create(
+            user=other_user,
+            hotel=self.hotel,
+            room=self.room,
+            check_in=self.check_in,
+            check_out=self.check_out,
+            guests=1,
+            status="pending",
+        )
+
+        response = self.client.get("/api/bookings/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]["customer_name"], self.user.username)
 
 
 @skipUnless(

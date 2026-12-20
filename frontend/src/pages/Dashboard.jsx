@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../services/api";
+import { showToast } from "../components/ToastViewport";
 import { startBookingPayment } from "../services/payment";
 import "./Dashboard.css";
 import NotificationCenter from "../components/NotificationCenter";
+import ReviewForm from "../components/ReviewForm";
 
 function formatCurrency(value) {
   return Number(value || 0).toLocaleString("en-IN", {
@@ -50,7 +52,6 @@ export default function Dashboard() {
   const [loggingOut, setLoggingOut] = useState(false);
   const [payingBooking, setPayingBooking] = useState(null);
 
-  const [paymentMessage, setPaymentMessage] = useState("");
   const [paymentError, setPaymentError] = useState("");
   const [receiptLoading, setReceiptLoading] = useState(null);
 
@@ -58,8 +59,71 @@ export default function Dashboard() {
   const [refundAmount, setRefundAmount] = useState("");
   const [refundReason, setRefundReason] = useState("");
   const [refundSubmitting, setRefundSubmitting] = useState(false);
-  const [refundMessage, setRefundMessage] = useState("");
   const [refundError, setRefundError] = useState("");
+
+  const [eligibleBookings, setEligibleBookings] = useState([]);
+  const [showReviewForm, setShowReviewForm] = useState(false);
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
+  const [clearingRecord, setClearingRecord] = useState("");
+
+  async function handleClearRecord(recordType, recordId) {
+    const confirmed = window.confirm(
+      "Hide this record from your dashboard? The original database record and its status will remain unchanged."
+    );
+    if (!confirmed) return;
+
+    const key = `${recordType}:${recordId}`;
+    setClearingRecord(key);
+    try {
+      await api.hideDashboardRecord(recordType, recordId);
+
+      if (recordType === "booking") {
+        setBookings(current => current.filter(item => item.id !== recordId));
+      } else if (recordType === "payment") {
+        setPayments(current => current.filter(item => item.id !== recordId));
+        if (refundPayment?.id === recordId) {
+          setRefundPayment(null);
+          setRefundAmount("");
+          setRefundReason("");
+        }
+      } else if (recordType === "refund") {
+        setRefunds(current => current.filter(item => item.id !== recordId));
+      }
+
+      showToast(
+        "Record cleared from your dashboard. The original record remains securely stored.",
+        "success",
+        { title: "Record cleared" }
+      );
+    } catch (err) {
+      showToast(
+        err.message || "Unable to clear this record.",
+        "error",
+        { title: "Unable to clear record", duration: 7000 }
+      );
+    } finally {
+      setClearingRecord("");
+    }
+  }
+
+  function canClearCustomerBooking(booking) {
+    if (["rejected", "cancelled", "expired"].includes(booking.status)) {
+      return true;
+    }
+
+    if (booking.status !== "confirmed" || !booking.check_out) {
+      return false;
+    }
+
+    const now = new Date();
+    const today = [
+      now.getFullYear(),
+      String(now.getMonth() + 1).padStart(2, "0"),
+      String(now.getDate()).padStart(2, "0"),
+    ].join("-");
+
+    return booking.check_out <= today;
+  }
 
   async function loadDashboard() {
     const [currentUser, bookingData, paymentData, refundData] =
@@ -74,6 +138,21 @@ export default function Dashboard() {
     setBookings(normalizeList(bookingData));
     setPayments(normalizeList(paymentData));
     setRefunds(normalizeList(refundData));
+
+    try {
+      const eligible = await api.getReviewEligible();
+
+      setEligibleBookings(
+        Array.isArray(eligible)
+          ? eligible.map((booking) => ({
+            ...booking,
+            id: booking.booking_id ?? booking.id,
+          }))
+          : []
+      );
+    } catch {
+      setEligibleBookings([]);
+    }
   }
 
   useEffect(() => {
@@ -98,20 +177,27 @@ export default function Dashboard() {
       await api.logout();
       window.location.hash = "home";
     } catch (err) {
-      setError(err.message || "Unable to logout.");
+      showToast(
+        err.message || "Unable to logout.",
+        "error",
+        { title: "Logout failed", duration: 7000 }
+      );
       setLoggingOut(false);
     }
   }
 
   async function handlePayment(booking) {
     setPaymentError("");
-    setPaymentMessage("");
     setPayingBooking(booking.id);
 
     await startBookingPayment(
       booking,
       async (result) => {
-        setPaymentMessage(result.detail || "Payment verification completed.");
+        showToast(
+          result.detail || "Payment verification completed.",
+          "success",
+          { title: "Payment verified", duration: 7000 }
+        );
 
         try {
           await loadDashboard();
@@ -137,7 +223,11 @@ export default function Dashboard() {
     try {
       await api.downloadPaymentReceipt(payment.id);
     } catch (err) {
-      setPaymentError(err.message || "Unable to download receipt.");
+      showToast(
+        err.message || "Unable to download receipt.",
+        "error",
+        { title: "Receipt download failed", duration: 7000 }
+      );
     } finally {
       setReceiptLoading(null);
     }
@@ -148,10 +238,18 @@ export default function Dashboard() {
   }
 
   function openRefundForm(payment) {
+    if (refundPayment?.id === payment.id) {
+      setRefundPayment(null);
+      setRefundAmount("");
+      setRefundReason("");
+      setRefundError("");
+      return;
+    }
+
     setRefundPayment(payment);
     setRefundAmount(payment.amount || "");
     setRefundReason("");
-    setRefundMessage("");
+
     setRefundError("");
   }
 
@@ -162,7 +260,7 @@ export default function Dashboard() {
 
     setRefundSubmitting(true);
     setRefundError("");
-    setRefundMessage("");
+
 
     try {
       const result = await api.createRefundRequest({
@@ -171,7 +269,11 @@ export default function Dashboard() {
         reason: refundReason,
       });
 
-      setRefundMessage(result.detail || "Refund request submitted.");
+      showToast(
+      result.detail || "Refund request submitted.",
+      "success",
+      { title: "Refund request submitted", duration: 7000 }
+    );
       setRefundPayment(null);
       setRefundAmount("");
       setRefundReason("");
@@ -232,14 +334,8 @@ export default function Dashboard() {
         </div>
 
         {error && <div className="dashboard-error">{error}</div>}
-        {paymentMessage && (
-          <div className="dashboard-success">{paymentMessage}</div>
-        )}
         {paymentError && (
           <div className="dashboard-error">{paymentError}</div>
-        )}
-        {refundMessage && (
-          <div className="dashboard-success">{refundMessage}</div>
         )}
         {refundError && (
           <div className="dashboard-error">{refundError}</div>
@@ -348,7 +444,28 @@ export default function Dashboard() {
                   )}
 
                   {booking.status === "pending" && (
-                    <p>Your request is waiting for the hotel owner's decision.</p>
+                    <div className="dashboard-booking-payment">
+                      <strong>Pending Owner Review</strong>
+                      <p>
+                        Your booking request has been received. You will be notified
+                        of the owner's decision within 24 hours.
+                      </p>
+                      {booking.owner_response_due_at && (
+                        <p>
+                          Owner response deadline:{" "}
+                          {formatDate(booking.owner_response_due_at)}
+                        </p>
+                      )}
+                      {(booking.owner_response_overdue === true ||
+                        (!booking.owner_response_overdue &&
+                          booking.owner_response_due_at &&
+                          new Date(booking.owner_response_due_at).getTime() <= Date.now())) && (
+                        <p>
+                          The 24-hour response deadline has passed. Your request
+                          remains pending while the hotel owner reviews it.
+                        </p>
+                      )}
+                    </div>
                   )}
 
                   {booking.status === "awaiting_payment" && (
@@ -357,8 +474,8 @@ export default function Dashboard() {
                       <p>
                         {booking.hold_expires_at
                           ? `Temporary hold expires: ${formatDate(
-                              booking.hold_expires_at
-                            )}`
+                            booking.hold_expires_at
+                          )}`
                           : "Your room is temporarily held."}
                       </p>
                       <button
@@ -385,6 +502,18 @@ export default function Dashboard() {
                   {booking.status === "cancelled" && (
                     <p>This booking request has been cancelled.</p>
                   )}
+                  {canClearCustomerBooking(booking) && (
+                    <div className="dashboard-record-actions">
+                      <button
+                        type="button"
+                        className="dashboard-clear-button"
+                        onClick={() => handleClearRecord("booking", booking.id)}
+                        disabled={clearingRecord === `booking:${booking.id}`}
+                      >
+                        {clearingRecord === `booking:${booking.id}` ? "Clearing..." : "Clear from dashboard"}
+                      </button>
+                    </div>
+                  )}
                 </article>
               ))}
             </div>
@@ -410,8 +539,12 @@ export default function Dashboard() {
                 <article className="dashboard-payment-card" key={payment.id}>
                   <div className="dashboard-payment-heading">
                     <div>
-                      <h3>{payment.hotel_name || "Hotel Booking"}</h3>
-                      <p>Payment #{payment.id} · Booking #{payment.booking_id}</p>
+                      <h3>{payment.booking_type === "waterpark" ? (payment.package_name || "Waterpark Booking") : (payment.hotel_name || "Hotel Booking")}</h3>
+                      <p>
+                        Payment #{payment.id} · {payment.booking_type === "waterpark"
+                          ? `Waterpark booking ${payment.waterpark_reference || `#${payment.waterpark_booking_id}`}`
+                          : `Booking #${payment.booking_id}`}
+                      </p>
                     </div>
                     <span className={`dashboard-status ${payment.status}`}>
                       {statusLabel(payment.status)}
@@ -434,32 +567,109 @@ export default function Dashboard() {
                       <strong>{formatDate(payment.paid_at || payment.created_at)}</strong>
                     </div>
                     <div>
-                      <span>CHECK-IN</span>
-                      <strong>{payment.check_in || "—"}</strong>
+                      <span>{payment.booking_type === "waterpark" ? "VISIT DATE" : "CHECK-IN"}</span>
+                      <strong>{payment.booking_type === "waterpark" ? (payment.visit_date || "—") : (payment.check_in || "—")}</strong>
                     </div>
                   </div>
 
                   <div className="dashboard-payment-actions">
-                    {payment.status === "captured" && (
-                      <>
-                        <button
-                          className="dashboard-secondary-button"
-                          onClick={() => handleReceipt(payment)}
-                          disabled={receiptLoading === payment.id}
-                        >
-                          {receiptLoading === payment.id
-                            ? "Downloading..."
+                    {["captured", "refunded"].includes(payment.status) && (
+                      <button
+                        className="dashboard-secondary-button"
+                        onClick={() => handleReceipt(payment)}
+                        disabled={receiptLoading === payment.id}
+                      >
+                        {receiptLoading === payment.id
+                          ? "Downloading..."
+                          : payment.status === "refunded"
+                            ? "Download Original Payment Receipt"
                             : "Download PDF Receipt"}
-                        </button>
-                        <button
-                          className="dashboard-secondary-button"
-                          onClick={() => openRefundForm(payment)}
-                        >
-                          Request Refund
-                        </button>
-                      </>
+                      </button>
                     )}
+                    {payment.status === "captured" && (
+                      <button
+                        className="dashboard-secondary-button"
+                        onClick={() => openRefundForm(payment)}
+                      >
+                        {refundPayment?.id === payment.id
+                          ? "Close Refund Form"
+                          : "Request Refund"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="dashboard-clear-button"
+                      onClick={() => handleClearRecord("payment", payment.id)}
+                      disabled={clearingRecord === `payment:${payment.id}`}
+                    >
+                      {clearingRecord === `payment:${payment.id}` ? "Clearing..." : "Clear from dashboard"}
+                    </button>
                   </div>
+
+                  {refundPayment?.id === payment.id && (
+                    <section className="dashboard-refund-form-section">
+                      <div className="dashboard-section-heading">
+                        <div>
+                          <p className="dashboard-eyebrow">REFUND REQUEST</p>
+                          <h2>Payment #{refundPayment.id}</h2>
+                        </div>
+                        <button
+                          type="button"
+                          className="dashboard-secondary-button"
+                          onClick={() => setRefundPayment(null)}
+                          disabled={refundSubmitting}
+                        >
+                          Close
+                        </button>
+                      </div>
+
+                      <form
+                        className="dashboard-refund-form"
+                        onSubmit={handleRefundSubmit}
+                      >
+                        <label>
+                          Refund Amount (₹, minimum ₹1.00)
+                          <input
+                            type="number"
+                            min="1.00"
+                            step="0.01"
+                            max={refundPayment.amount}
+                            value={refundAmount}
+                            readOnly
+                            required
+                          />
+                        </label>
+
+                        <label>
+                          Reason for Refund
+                          <textarea
+                            value={refundReason}
+                            onChange={(event) => setRefundReason(event.target.value)}
+                            minLength={10}
+                            maxLength={2000}
+                            rows={4}
+                            placeholder="Explain why you are requesting a refund..."
+                            required
+                          />
+                        </label>
+
+                        <p className="dashboard-refund-hint">
+                          Your request will be reviewed. Submitting a request does not
+                          automatically process a payment refund.
+                        </p>
+
+                        <button
+                          className="dashboard-primary-button"
+                          type="submit"
+                          disabled={refundSubmitting}
+                        >
+                          {refundSubmitting
+                            ? "Submitting..."
+                            : "Submit Refund Request"}
+                        </button>
+                      </form>
+                    </section>
+                  )}
                 </article>
               ))}
             </div>
@@ -485,7 +695,7 @@ export default function Dashboard() {
                 <article className="dashboard-refund-card" key={refund.id}>
                   <div className="dashboard-payment-heading">
                     <div>
-                      <h3>{refund.hotel_name || "Hotel Booking"}</h3>
+                      <h3>{refund.booking_type === "waterpark" ? (refund.package_name || "Waterpark Booking") : (refund.hotel_name || "Hotel Booking")}</h3>
                       <p>Refund #{refund.id} · Payment #{refund.payment_id}</p>
                     </div>
                     <span className={`dashboard-status ${refund.status}`}>
@@ -509,67 +719,78 @@ export default function Dashboard() {
                       <p>{refund.review_notes}</p>
                     </div>
                   )}
+                  {["rejected", "succeeded", "failed"].includes(refund.status) && (
+                    <div className="dashboard-record-actions">
+                      <button
+                        type="button"
+                        className="dashboard-clear-button"
+                        onClick={() => handleClearRecord("refund", refund.id)}
+                        disabled={clearingRecord === `refund:${refund.id}`}
+                      >
+                        {clearingRecord === `refund:${refund.id}` ? "Clearing..." : "Clear from dashboard"}
+                      </button>
+                    </div>
+                  )}
                 </article>
               ))}
             </div>
           )}
         </section>
 
-        {refundPayment && (
-          <section className="dashboard-section dashboard-refund-form-section">
+        {eligibleBookings.length > 0 && (
+          <section className="dashboard-section dashboard-review-section">
             <div className="dashboard-section-heading">
               <div>
-                <p className="dashboard-eyebrow">REFUND REQUEST</p>
-                <h2>Payment #{refundPayment.id}</h2>
+                <p className="dashboard-eyebrow">SHARE YOUR EXPERIENCE</p>
+                <h2>Write a Review</h2>
               </div>
-              <button
-                className="dashboard-secondary-button"
-                onClick={() => setRefundPayment(null)}
-              >
-                Close
-              </button>
+              {showReviewForm && (
+                <button
+                  className="dashboard-secondary-button"
+                  onClick={() => setShowReviewForm(false)}
+                >
+                  Cancel
+                </button>
+              )}
             </div>
 
-            <form className="dashboard-refund-form" onSubmit={handleRefundSubmit}>
-              <label>
-                Refund Amount (₹)
-                <input
-                  type="number"
-                  min="0.01"
-                  step="0.01"
-                  max={refundPayment.amount}
-                  value={refundAmount}
-                  onChange={(event) => setRefundAmount(event.target.value)}
-                  required
-                />
-              </label>
-
-              <label>
-                Reason for Refund
-                <textarea
-                  value={refundReason}
-                  onChange={(event) => setRefundReason(event.target.value)}
-                  minLength={10}
-                  maxLength={2000}
-                  rows={4}
-                  placeholder="Explain why you are requesting a refund..."
-                  required
-                />
-              </label>
-
-              <p className="dashboard-refund-hint">
-                Your request will be reviewed. Submitting a request does not
-                automatically process a payment refund.
-              </p>
-
+            {!showReviewForm && (
               <button
                 className="dashboard-primary-button"
-                type="submit"
-                disabled={refundSubmitting}
+                onClick={() => setShowReviewForm(true)}
               >
-                {refundSubmitting ? "Submitting..." : "Submit Refund Request"}
+                + Write a Review
               </button>
-            </form>
+            )}
+
+            {showReviewForm && (
+              <div className="dashboard-review-form">
+                {eligibleBookings.map((booking) => (
+                  <article
+                    key={booking.id}
+                    className="dashboard-review-booking-card"
+                  >
+                    <div className="dashboard-review-booking-info">
+                      <h4>{booking.hotel_name}</h4>
+                      <p>
+                        {booking.check_in} to {booking.check_out}
+                      </p>
+                    </div>
+                    <ReviewForm
+                      key={booking.id}
+                      booking={{
+                        id: booking.id,
+                        hotel_name: booking.hotel_name,
+                      }}
+                      onSuccess={() => {
+                        setShowReviewForm(false);
+                        loadDashboard();
+                      }}
+                    />
+                  </article>
+                ))}
+              </div>
+            )}
           </section>
         )}
 
@@ -581,3 +802,8 @@ export default function Dashboard() {
     </main>
   );
 }
+
+
+
+
+

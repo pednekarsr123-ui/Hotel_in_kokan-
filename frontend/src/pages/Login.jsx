@@ -1,6 +1,6 @@
-
-import React, { useState } from "react";
+﻿import React, { useState } from "react";
 import { api } from "../services/api";
+import { showToast } from "../components/ToastViewport";
 import "./OwnerLogin.css";
 
 export default function Login() {
@@ -42,13 +42,36 @@ export default function Login() {
 
       if (user.is_staff) {
         await api.logout();
-        setError("Owner accounts must use the Owner Login page.");
+
+        showToast(
+          "Owner accounts must use the Owner Login page.",
+          "warning",
+          { title: "Use Owner Login", duration: 7000 }
+        );
         return;
       }
 
-      window.location.hash = "dashboard";
+      showToast("You have successfully signed in.", "success");
+
+      const loginParams = new URLSearchParams(
+        window.location.hash.split("?")[1] || ""
+      );
+
+      const requestedNext = loginParams.get("next");
+
+      const safeNext =
+        requestedNext &&
+        /^#booking(?:\?|$)/.test(requestedNext)
+          ? requestedNext
+          : "#dashboard";
+
+      window.location.hash = safeNext.slice(1);
     } catch (err) {
-      setError(err.message || "Login failed. Check your credentials.");
+      showToast(
+        err.message || "Login failed. Check your credentials.",
+        "error",
+        { title: "Login failed", duration: 7000 }
+      );
     } finally {
       setLoading(false);
     }
@@ -131,7 +154,9 @@ export default function Login() {
 
         <div className="owner-login-footer">
           <a href="#register">Create Account</a>
+          <a href="#forgot-password">Forgot Password</a>
           <a href="#owner-login">Owner Login</a>
+          <a href="#home">Back to Home</a>
         </div>
       </section>
     </main>

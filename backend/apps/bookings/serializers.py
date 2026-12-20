@@ -1,13 +1,12 @@
 
-from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
-from django.db.models import Q, Sum
 from django.utils import timezone
 
 from rest_framework import serializers
 
 from .models import Booking, Notification, Payment
+from .inventory import get_max_simultaneous_room_occupancy
 
 
 class BookingSerializer(serializers.ModelSerializer):
@@ -39,6 +38,8 @@ class BookingSerializer(serializers.ModelSerializer):
     )
 
     latest_payment_status = serializers.SerializerMethodField()
+    latest_payment_id = serializers.SerializerMethodField()
+    owner_response_overdue = serializers.SerializerMethodField()
 
     class Meta:
         model = Booking
@@ -59,9 +60,12 @@ class BookingSerializer(serializers.ModelSerializer):
             "advance_amount",
             "balance_amount",
             "latest_payment_status",
+            "latest_payment_id",
             "customer_note",
             "status",
             "hold_expires_at",
+            "owner_response_due_at",
+            "owner_response_overdue",
             "created_at",
         ]
 
@@ -69,6 +73,8 @@ class BookingSerializer(serializers.ModelSerializer):
             "id",
             "status",
             "hold_expires_at",
+            "owner_response_due_at",
+            "owner_response_overdue",
             "created_at",
             "customer_name",
             "customer_email",
@@ -81,12 +87,26 @@ class BookingSerializer(serializers.ModelSerializer):
             "latest_payment_status",
         ]
 
+    def get_owner_response_overdue(self, obj):
+        return bool(
+            obj.status == "pending"
+            and obj.owner_response_due_at
+            and obj.owner_response_due_at <= timezone.now()
+        )
+
     def get_latest_payment_status(self, obj):
         payment = obj.payments.order_by("-created_at").only(
             "status"
         ).first()
 
         return payment.status if payment else None
+
+    def get_latest_payment_id(self, obj):
+        payment = obj.payments.order_by("-created_at").only(
+            "id"
+        ).first()
+
+        return payment.id if payment else None
 
     def validate(self, attrs):
         instance = self.instance
@@ -127,7 +147,7 @@ class BookingSerializer(serializers.ModelSerializer):
                     "check_out": "Check-out must be after check-in."
                 })
 
-            if not instance and check_in < date.today():
+            if not instance and check_in < timezone.localdate():
                 raise serializers.ValidationError({
                     "check_in": "Check-in cannot be in the past."
                 })
@@ -180,28 +200,14 @@ class BookingSerializer(serializers.ModelSerializer):
             })
 
         if check_in and check_out:
-            now = timezone.now()
-
-            overlapping = Booking.objects.filter(
-                room=room,
-                check_in__lt=check_out,
-                check_out__gt=check_in
-            ).filter(
-                Q(status="confirmed") |
-                Q(
-                    status="awaiting_payment",
-                    hold_expires_at__gt=now
-                )
+            reserved = get_max_simultaneous_room_occupancy(
+                room,
+                check_in,
+                check_out,
+                exclude_booking_id=instance.pk if instance else None,
             )
 
-            if instance:
-                overlapping = overlapping.exclude(pk=instance.pk)
-
-            reserved = overlapping.aggregate(
-                total=Sum("room_count")
-            )["total"] or 0
-
-            available = room.total_rooms - reserved
+            available = max(room.total_rooms - reserved, 0)
 
             booking_status = (
                 instance.status if instance else "pending"
@@ -264,12 +270,25 @@ class NotificationSerializer(serializers.ModelSerializer):
         read_only=True
     )
 
+    waterpark_booking_reference = serializers.UUIDField(
+        source="waterpark_booking.reference", read_only=True
+    )
+    hall_booking_id = serializers.IntegerField(
+        source="hall_booking.id", read_only=True
+    )
+    hall_name = serializers.CharField(
+        source="hall_booking.hall.title", read_only=True
+    )
+
     class Meta:
         model = Notification
         fields = [
             "id",
             "booking_id",
             "hotel_name",
+            "waterpark_booking_reference",
+            "hall_booking_id",
+            "hall_name",
             "notification_type",
             "title",
             "message",

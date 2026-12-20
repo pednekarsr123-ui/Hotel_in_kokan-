@@ -63,6 +63,15 @@ class Booking(models.Model):
         default="pending"
     )
 
+    owner_response_due_at = models.DateTimeField(
+        null=True,
+        blank=True
+    )
+
+    owner_overdue_notified_at = models.DateTimeField(
+        null=True,
+        blank=True
+    )
     hold_expires_at = models.DateTimeField(
         null=True,
         blank=True
@@ -77,6 +86,7 @@ class Booking(models.Model):
 class Notification(models.Model):
     TYPES = [
         ("booking_request", "Booking Request"),
+        ("booking_request_overdue", "Booking Request Overdue"),
         ("booking_approved", "Booking Approved"),
         ("booking_rejected", "Booking Rejected"),
         ("booking_expired", "Booking Hold Expired"),
@@ -100,7 +110,25 @@ class Notification(models.Model):
     booking = models.ForeignKey(
         Booking,
         on_delete=models.CASCADE,
-        related_name="notifications"
+        related_name="notifications",
+        null=True,
+        blank=True,
+    )
+
+    waterpark_booking = models.ForeignKey(
+        "waterpark.WaterparkBooking",
+        on_delete=models.CASCADE,
+        related_name="notifications",
+        null=True,
+        blank=True,
+    )
+
+    hall_booking = models.ForeignKey(
+        "weddinghall.HallBooking",
+        on_delete=models.CASCADE,
+        related_name="notifications",
+        null=True,
+        blank=True,
     )
 
     notification_type = models.CharField(
@@ -115,6 +143,16 @@ class Notification(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(booking__isnull=False, waterpark_booking__isnull=True, hall_booking__isnull=True)
+                    | models.Q(booking__isnull=True, waterpark_booking__isnull=False, hall_booking__isnull=True)
+                    | models.Q(booking__isnull=True, waterpark_booking__isnull=True, hall_booking__isnull=False)
+                ),
+                name="notif_one_booking_type",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.title} - {self.recipient}"
@@ -133,7 +171,17 @@ class Payment(models.Model):
     booking = models.ForeignKey(
         Booking,
         on_delete=models.PROTECT,
-        related_name="payments"
+        related_name="payments",
+        null=True,
+        blank=True,
+    )
+
+    waterpark_booking = models.ForeignKey(
+        "waterpark.WaterparkBooking",
+        on_delete=models.PROTECT,
+        related_name="payments",
+        null=True,
+        blank=True,
     )
 
     user = models.ForeignKey(
@@ -190,8 +238,24 @@ class Payment(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     paid_at = models.DateTimeField(null=True, blank=True)
 
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(booking__isnull=False, waterpark_booking__isnull=True)
+                    | models.Q(booking__isnull=True, waterpark_booking__isnull=False)
+                ),
+                name="payment_one_booking_type",
+            ),
+        ]
+
     def __str__(self):
-        return f"Payment #{self.pk} - Booking #{self.booking_id}"
+        if self.booking_id is not None:
+            booking_label = f"Hotel Booking #{self.booking_id}"
+        else:
+            booking_label = f"Waterpark Booking #{self.waterpark_booking_id}"
+
+        return f"Payment #{self.pk} - {booking_label}"
 
 
 class PaymentReceipt(models.Model):
@@ -305,3 +369,43 @@ class RefundRequest(models.Model):
             f"Refund #{self.pk} - Payment #{self.payment_id} "
             f"- {self.amount} - {self.status}"
         )
+
+
+class DashboardRecordVisibility(models.Model):
+    RECORD_TYPES = [
+        ("notification", "Notification"),
+        ("booking", "Booking"),
+        ("payment", "Payment"),
+        ("refund", "Refund"),
+    ]
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="dashboard_record_visibility",
+    )
+    record_type = models.CharField(max_length=20, choices=RECORD_TYPES)
+    record_id = models.PositiveBigIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "record_type", "record_id"],
+                name="uniq_dash_record_visibility",
+            )
+        ]
+        indexes = [
+            models.Index(
+                fields=["user", "record_type"],
+                name="dash_vis_user_type_idx",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.user_id}: {self.record_type} #{self.record_id}"
+
+
+
+

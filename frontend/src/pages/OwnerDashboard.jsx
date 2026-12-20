@@ -1,6 +1,9 @@
 
 import React, { useEffect, useState } from "react";
 import { api } from "../services/api";
+import WaterparkOwnerPanel from "./WaterparkOwnerPanel";
+import WeddingHallOwnerPanel from "./WeddingHallOwnerPanel";
+import { showToast } from "../components/ToastViewport";
 import "./OwnerDashboard.css";
 import NotificationCenter from "../components/NotificationCenter";
 
@@ -25,6 +28,7 @@ export default function OwnerDashboard() {
   const [hotels, setHotels] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [ownerRefunds, setOwnerRefunds] = useState([]);
+  const [ownerPayments, setOwnerPayments] = useState([]);
   const [refundActionId, setRefundActionId] = useState(null);
   const [packages, setPackages] = useState([]);
   const [packageFormHotelId, setPackageFormHotelId] = useState(null);
@@ -37,7 +41,11 @@ export default function OwnerDashboard() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
+  function setMessage(message) {
+    if (message) {
+      showToast(message, "success", { title: "Action completed" });
+    }
+  }
   const [processingId, setProcessingId] = useState(null);
   const [loggingOut, setLoggingOut] = useState(false);
   const [filter, setFilter] = useState("all");
@@ -46,6 +54,7 @@ export default function OwnerDashboard() {
   const [reviewError, setReviewError] = useState("");
   const [replyDrafts, setReplyDrafts] = useState({});
   const [replyingReviewId, setReplyingReviewId] = useState(null);
+  const [clearingRecord, setClearingRecord] = useState("");
 
   const [roomFormHotelId, setRoomFormHotelId] = useState(null);
   const [editingRoomId, setEditingRoomId] = useState(null);
@@ -61,6 +70,35 @@ export default function OwnerDashboard() {
     amenities: "",
   });
 
+
+  async function handleClearRecord(recordType, recordId) {
+    const confirmed = window.confirm(
+      "Hide this record from your owner dashboard? The original database record and its status will remain unchanged."
+    );
+    if (!confirmed) return;
+
+    const key = `${recordType}:${recordId}`;
+    setClearingRecord(key);
+    setError("");
+
+    try {
+      await api.hideDashboardRecord(recordType, recordId);
+
+      if (recordType === "booking") {
+        setBookings(current => current.filter(item => item.id !== recordId));
+      } else if (recordType === "refund") {
+        setOwnerRefunds(current => current.filter(item => item.id !== recordId));
+      } else if (recordType === "payment") {
+        setOwnerPayments(current => current.filter(item => item.id !== recordId));
+      }
+
+      setMessage("Record cleared from your owner dashboard. The original record remains stored.");
+    } catch (err) {
+      showToast(err.message || "Unable to clear this record.", "error", { title: "Unable to clear record", duration: 7000 });
+    } finally {
+      setClearingRecord("");
+    }
+  }
 
   async function loadDashboard() {
     const [dashboardResult, bookingResult, packageResult] = await Promise.allSettled([
@@ -107,6 +145,14 @@ export default function OwnerDashboard() {
     if (bookingResult.status === "rejected") {
       throw bookingResult.reason;
     }
+    try {
+      const paymentData = await api.getPaymentHistory();
+      setOwnerPayments(Array.isArray(paymentData) ? paymentData : paymentData.results || []);
+    } catch (paymentError) {
+      setOwnerPayments([]);
+      console.warn("Owner payment history could not be loaded:", paymentError);
+    }
+
     try {
       const refundData = await api.getRefundRequests();
       setOwnerRefunds(Array.isArray(refundData) ? refundData : refundData.results || []);
@@ -158,35 +204,65 @@ export default function OwnerDashboard() {
   async function handleRefresh() {
     setRefreshing(true);
     setError("");
-    setMessage("");
 
     try {
       await loadDashboard();
       setMessage("Dashboard updated successfully.");
     } catch (err) {
-      setError(err.message || "Unable to refresh dashboard.");
+      showToast(err.message || "Unable to refresh dashboard.", "error", { title: "Refresh failed", duration: 7000 });
     } finally {
       setRefreshing(false);
     }
   }
 
   async function handleOwnerRefundAction(refund, action) {
-    const label = action === "process" ? "process" : action;
-    if (!window.confirm(`${label.charAt(0).toUpperCase()}${label.slice(1)} refund request #${refund.id}?`)) return;
+    const confirmation = action === "approve"
+      ? `Approve and submit refund request #${refund.id} to Razorpay Test Mode?`
+      : action === "process"
+        ? `Retry / refresh Razorpay refund #${refund.id}?`
+        : `Reject refund request #${refund.id}?`;
+
+    if (!window.confirm(confirmation)) return;
+
     setRefundActionId(refund.id);
     setError("");
-    setMessage("");
+
     try {
-      if (action === "process") {
-        await api.processOwnerRefund(refund.id);
-        setMessage(`Refund request #${refund.id} provider status refreshed.`);
+      if (action === "approve") {
+        await api.reviewOwnerRefund(refund.id, { action: "approve" });
+
+        try {
+          const result = await api.processOwnerRefund(refund.id);
+
+          if (result.status === "succeeded") {
+            setMessage(`Refund #${refund.id} successfully processed by Razorpay Test Mode.`);
+          } else if (result.status === "processing") {
+            setMessage(`Refund #${refund.id} submitted to Razorpay. Status: Processing.`);
+          } else {
+            setMessage(`Refund #${refund.id} provider status: ${result.status}.`);
+          }
+        } catch (processError) {
+          await loadDashboard();
+          throw new Error(
+            `Refund #${refund.id} was approved, but Razorpay processing needs attention: ${processError.message}`
+          );
+        }
+      } else if (action === "process") {
+        const result = await api.processOwnerRefund(refund.id);
+
+        if (result.status === "succeeded") {
+          setMessage(`Refund #${refund.id} successfully processed by Razorpay Test Mode.`);
+        } else {
+          setMessage(`Refund #${refund.id} provider status: ${result.status}.`);
+        }
       } else {
-        await api.reviewOwnerRefund(refund.id, { action });
-        setMessage(`Refund request #${refund.id} ${action === "approve" ? "approved" : "rejected"}.`);
+        await api.reviewOwnerRefund(refund.id, { action: "reject" });
+        setMessage(`Refund request #${refund.id} rejected.`);
       }
+
       await loadDashboard();
     } catch (err) {
-      setError(err.message || "Unable to update refund request.");
+      showToast(err.message || "Unable to update refund request.", "error", { title: "Refund update failed", duration: 8000 });
     } finally {
       setRefundActionId(null);
     }
@@ -195,7 +271,6 @@ export default function OwnerDashboard() {
   async function handleBookingAction(id, action) {
     setProcessingId(id);
     setError("");
-    setMessage("");
 
     try {
       if (action === "reject") {
@@ -222,7 +297,7 @@ export default function OwnerDashboard() {
 
       await loadDashboard();
     } catch (err) {
-      setError(err.message || "Unable to update booking.");
+      showToast(err.message || "Unable to update booking.", "error", { title: "Booking update failed", duration: 7000 });
     } finally {
       setProcessingId(null);
     }
@@ -246,7 +321,6 @@ export default function OwnerDashboard() {
     setEditingRoomId(null);
     resetRoomForm();
     setError("");
-    setMessage("");
   }
 
   function openEditRoomForm(hotelId, room) {
@@ -264,7 +338,6 @@ export default function OwnerDashboard() {
         : "",
     });
     setError("");
-    setMessage("");
   }
 
   function closeRoomForm() {
@@ -316,7 +389,6 @@ export default function OwnerDashboard() {
 
     setRoomSaving(true);
     setError("");
-    setMessage("");
 
     try {
       if (editingRoomId !== null) {
@@ -330,7 +402,7 @@ export default function OwnerDashboard() {
       closeRoomForm();
       await loadDashboard();
     } catch (err) {
-      setError(err.message || "Unable to save room details.");
+      showToast(err.message || "Unable to save room details.", "error", { title: "Room save failed", duration: 7000 });
     } finally {
       setRoomSaving(false);
     }
@@ -346,7 +418,6 @@ export default function OwnerDashboard() {
 
     setRoomActionId(room.id);
     setError("");
-    setMessage("");
 
     try {
       await api.updateRoom(room.id, { is_active: nextActiveState });
@@ -359,7 +430,7 @@ export default function OwnerDashboard() {
 
       await loadDashboard();
     } catch (err) {
-      setError(err.message || `Unable to ${actionText} room.`);
+      showToast(err.message || `Unable to ${actionText} room.`, "error", { title: "Room status update failed", duration: 7000 });
     } finally {
       setRoomActionId(null);
     }
@@ -378,7 +449,6 @@ export default function OwnerDashboard() {
     setEditingPackageId(null);
     resetPackageForm();
     setError("");
-    setMessage("");
   }
 
   function openEditPackageForm(hotelId, item) {
@@ -390,7 +460,6 @@ export default function OwnerDashboard() {
       image_url: item.image_url || "",
     });
     setError("");
-    setMessage("");
   }
 
   function closePackageForm() {
@@ -427,7 +496,6 @@ export default function OwnerDashboard() {
     };
     setPackageSaving(true);
     setError("");
-    setMessage("");
     try {
       if (editingPackageId !== null) {
         delete payload.hotel;
@@ -441,7 +509,7 @@ export default function OwnerDashboard() {
       closePackageForm();
       await loadDashboard();
     } catch (err) {
-      setError(err.message || "Unable to save package.");
+      showToast(err.message || "Unable to save package.", "error", { title: "Package save failed", duration: 7000 });
     } finally {
       setPackageSaving(false);
     }
@@ -453,13 +521,12 @@ export default function OwnerDashboard() {
     if (!window.confirm(`Are you sure you want to ${action} "${item.name}"?`)) return;
     setPackageActionId(item.id);
     setError("");
-    setMessage("");
     try {
       await api.updatePackage(item.id, { is_active: nextActive });
       setMessage(nextActive ? `${item.name} is active again.` : `${item.name} has been deactivated.`);
       await loadDashboard();
     } catch (err) {
-      setError(err.message || `Unable to ${action} package.`);
+      showToast(err.message || `Unable to ${action} package.`, "error", { title: "Package update failed", duration: 7000 });
     } finally {
       setPackageActionId(null);
     }
@@ -469,13 +536,12 @@ export default function OwnerDashboard() {
     if (!window.confirm(`Permanently delete "${item.name}"? This cannot be undone.`)) return;
     setPackageActionId(item.id);
     setError("");
-    setMessage("");
     try {
       await api.deletePackage(item.id);
       setMessage(`${item.name} was deleted.`);
       await loadDashboard();
     } catch (err) {
-      setError(err.message || "Unable to delete package.");
+      showToast(err.message || "Unable to delete package.", "error", { title: "Package deletion failed", duration: 7000 });
     } finally {
       setPackageActionId(null);
     }
@@ -512,6 +578,10 @@ export default function OwnerDashboard() {
         ...current,
         [reviewId]: "",
       }));
+
+      showToast("Your response has been saved successfully.", "success", {
+        title: "Review reply posted",
+      });
     } catch (error) {
       setReviewError(error.message || "Unable to submit your reply.");
     } finally {
@@ -526,7 +596,7 @@ export default function OwnerDashboard() {
       await api.logout();
       window.location.hash = "home";
     } catch (err) {
-      setError(err.message || "Unable to logout.");
+      showToast(err.message || "Unable to logout.", "error", { title: "Logout failed", duration: 7000 });
       setLoggingOut(false);
     }
   }
@@ -652,11 +722,7 @@ export default function OwnerDashboard() {
           </div>
         )}
 
-        {message && (
-          <div className="owner-alert owner-alert-success">
-            {message}
-          </div>
-        )}
+
 
         <NotificationCenter />
 
@@ -1179,6 +1245,36 @@ export default function OwnerDashboard() {
                         Payment status:{" "}
                         {booking.latest_payment_status || "Not paid"}
                       </p>
+                      {booking.latest_payment_id && (
+                        <button
+                          type="button"
+                          className="owner-clear-record"
+                          onClick={() => handleClearRecord("payment", booking.latest_payment_id)}
+                          disabled={clearingRecord === `payment:${booking.latest_payment_id}`}
+                        >
+                          {clearingRecord === `payment:${booking.latest_payment_id}` ? "Clearing..." : "Clear payment history entry"}
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {booking.status === "pending" && (
+                    <div className="owner-note">
+                      <span>OWNER RESPONSE DEADLINE</span>
+                      {booking.owner_response_due_at ? (
+                        <p>{formatDateTime(booking.owner_response_due_at)}</p>
+                      ) : (
+                        <p>Response deadline not available.</p>
+                      )}
+                      {(booking.owner_response_overdue === true ||
+                        (!booking.owner_response_overdue &&
+                          booking.owner_response_due_at &&
+                          new Date(booking.owner_response_due_at).getTime() <= Date.now())) && (
+                        <p>
+                          OVERDUE: The 24-hour response deadline has passed.
+                          Please review this booking request.
+                        </p>
+                      )}
                     </div>
                   )}
 
@@ -1235,6 +1331,73 @@ export default function OwnerDashboard() {
                       </button>
                     </div>
                   )}
+
+                  {["rejected", "cancelled", "expired"].includes(booking.status) && (
+                    <div className="owner-actions owner-record-actions">
+                      <button
+                        type="button"
+                        className="owner-clear-record"
+                        onClick={() => handleClearRecord("booking", booking.id)}
+                        disabled={clearingRecord === `booking:${booking.id}`}
+                      >
+                        {clearingRecord === `booking:${booking.id}` ? "Clearing..." : "Clear from dashboard"}
+                      </button>
+                    </div>
+                  )}
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="owner-bookings-section owner-payments-section">
+          <div className="owner-section-heading">
+            <div>
+              <p className="owner-eyebrow">VERIFIED TRANSACTIONS</p>
+              <h2>Payment History</h2>
+              <p className="owner-section-description">
+                Payments for hotels assigned to your account and, where permitted, Konkan Kinara waterpark bookings.
+              </p>
+            </div>
+          </div>
+          {ownerPayments.length === 0 ? (
+            <div className="owner-empty"><h3>No payment records</h3><p>Verified customer transactions will appear here.</p></div>
+          ) : (
+            <div className="owner-booking-list">
+              {ownerPayments.map((payment) => (
+                <article className="owner-booking-card" key={payment.id}>
+                  <div className="owner-booking-top">
+                    <div>
+                      <span className="owner-booking-number">PAYMENT #{payment.id}</span>
+                      <h3>{payment.booking_type === "waterpark" ? (payment.package_name || "Waterpark booking") : (payment.hotel_name || "Hotel booking")}</h3>
+                      <p className="owner-room-name">
+                        {payment.booking_type === "waterpark"
+                          ? `Waterpark ${payment.waterpark_reference || `booking #${payment.waterpark_booking_id}`}`
+                          : `Booking #${payment.booking_id}`}
+                      </p>
+                    </div>
+                    <span className={`owner-status ${payment.status}`}>{String(payment.status || "").replaceAll("_", " ")}</span>
+                  </div>
+                  <div className="owner-refund-details">
+                    <p><strong>Amount:</strong> {payment.currency || "INR"} {formatCurrency(payment.amount)}</p>
+                    <p><strong>Method:</strong> {payment.method || "Not available"}</p>
+                    <p><strong>Recorded:</strong> {formatDateTime(payment.paid_at || payment.created_at)}</p>
+                    {payment.booking_type === "waterpark" ? (
+                      <p><strong>Visit:</strong> {payment.visit_date || "—"} · {payment.slot_start_time || ""}</p>
+                    ) : (
+                      <p><strong>Check-in:</strong> {payment.check_in || "—"}</p>
+                    )}
+                  </div>
+                  <div className="owner-actions">
+                    <button
+                      type="button"
+                      className="owner-clear-record"
+                      onClick={() => handleClearRecord("payment", payment.id)}
+                      disabled={clearingRecord === `payment:${payment.id}`}
+                    >
+                      {clearingRecord === `payment:${payment.id}` ? "Clearing..." : "Clear from dashboard"}
+                    </button>
+                  </div>
                 </article>
               ))}
             </div>
@@ -1258,8 +1421,12 @@ export default function OwnerDashboard() {
                   <div className="owner-booking-top">
                     <div>
                       <span className="owner-booking-number">REFUND REQUEST #{refund.id}</span>
-                      <h3>{refund.hotel_name || "Hotel refund"}</h3>
-                      <p className="owner-room-name">Booking #{refund.booking_id} · Payment #{refund.payment_id}</p>
+                      <h3>{refund.booking_type === "waterpark" ? (refund.package_name || "Waterpark refund") : (refund.hotel_name || "Hotel refund")}</h3>
+                      <p className="owner-room-name">
+                        {refund.booking_type === "waterpark"
+                          ? `Waterpark booking ${refund.waterpark_reference || `#${refund.waterpark_booking_id}`}`
+                          : `Booking #${refund.booking_id}`} · Payment #{refund.payment_id}
+                      </p>
                     </div>
                     <span className={`owner-status ${refund.status}`}>{String(refund.status || "").replaceAll("_", " ")}</span>
                   </div>
@@ -1268,15 +1435,33 @@ export default function OwnerDashboard() {
                     <p><strong>Reason:</strong> {refund.reason}</p>
                     {refund.review_notes ? <p><strong>Review notes:</strong> {refund.review_notes}</p> : null}
                     <p><strong>Requested:</strong> {formatDateTime(refund.requested_at)}</p>
+                    {refund.provider_refund_id ? (
+                      <p><strong>Razorpay Refund ID:</strong> {refund.provider_refund_id}</p>
+                    ) : null}
+                    {refund.processed_at ? (
+                      <p><strong>Processed:</strong> {formatDateTime(refund.processed_at)}</p>
+                    ) : null}
                   </div>
                   <div className="owner-actions owner-refund-actions">
                     {refund.status === "pending" && <>
-                      <button type="button" className="owner-confirm" disabled={refundActionId === refund.id} onClick={() => handleOwnerRefundAction(refund, "approve")}>Approve</button>
+                      <button type="button" className="owner-confirm" disabled={refundActionId === refund.id} onClick={() => handleOwnerRefundAction(refund, "approve")}>
+                        {refundActionId === refund.id ? "Please wait..." : "Approve and Pay Refund (Test Mode)"}
+                      </button>
                       <button type="button" className="owner-reject" disabled={refundActionId === refund.id} onClick={() => handleOwnerRefundAction(refund, "reject")}>Reject</button>
                     </>}
                     {["approved", "processing"].includes(refund.status) && (
                       <button type="button" className="owner-confirm" disabled={refundActionId === refund.id} onClick={() => handleOwnerRefundAction(refund, "process")}>
-                        {refundActionId === refund.id ? "Please wait..." : "Process / Refresh (Test Mode)"}
+                        {refundActionId === refund.id ? "Please wait..." : "Retry / Refresh Razorpay Status"}
+                      </button>
+                    )}
+                    {["rejected", "succeeded", "failed"].includes(refund.status) && (
+                      <button
+                        type="button"
+                        className="owner-clear-record"
+                        onClick={() => handleClearRecord("refund", refund.id)}
+                        disabled={clearingRecord === `refund:${refund.id}`}
+                      >
+                        {clearingRecord === `refund:${refund.id}` ? "Clearing..." : "Clear from dashboard"}
                       </button>
                     )}
                   </div>
@@ -1389,6 +1574,12 @@ export default function OwnerDashboard() {
           )}
         </section>
 
+        {(user?.is_admin || hotels.some((hotel) => hotel.slug === "rajgad-resort")) && (
+          <WeddingHallOwnerPanel />
+        )}
+
+        <WaterparkOwnerPanel />
+
         <footer className="owner-footer">
           <div>
             <strong>
@@ -1404,3 +1595,9 @@ export default function OwnerDashboard() {
     </main>
   );
 }
+
+
+
+
+
+

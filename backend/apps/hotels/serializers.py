@@ -29,6 +29,8 @@ class RoomSerializer(serializers.ModelSerializer):
 
 class HotelSerializer(serializers.ModelSerializer):
     rooms = serializers.SerializerMethodField()
+    review_count = serializers.SerializerMethodField()
+    average_rating = serializers.SerializerMethodField()
 
     class Meta:
         model = Hotel
@@ -48,6 +50,8 @@ class HotelSerializer(serializers.ModelSerializer):
             "is_active",
             "created_at",
             "rooms",
+            "review_count",
+            "average_rating",
         ]
         read_only_fields = [
             "id",
@@ -65,3 +69,21 @@ class HotelSerializer(serializers.ModelSerializer):
             many=True,
             context=self.context
         ).data
+
+    def get_review_count(self, obj):
+        if "published_review_count" in obj.__dict__:
+            return obj.published_review_count or 0
+
+        return obj.reviews.filter(is_published=True).count()
+
+    def get_average_rating(self, obj):
+        if "published_average_rating" in obj.__dict__:
+            value = obj.published_average_rating
+            return None if value is None else round(float(value), 2)
+
+        from django.db.models import Avg
+
+        value = obj.reviews.filter(is_published=True).aggregate(
+            average=Avg("rating")
+        )["average"]
+        return None if value is None else round(float(value), 2)

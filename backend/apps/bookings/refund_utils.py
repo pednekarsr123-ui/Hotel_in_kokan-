@@ -95,11 +95,16 @@ def create_provider_refund(refund):
     # Stable key: every retry of this refund uses the same key.
     idempotency_key = f"HIK-refund-{refund.pk}"
 
+    booking_notes = (
+        {"waterpark_booking_id": str(payment.waterpark_booking_id)}
+        if payment.waterpark_booking_id
+        else {"booking_id": str(payment.booking_id)}
+    )
     payload = {
         "amount": amount_paise,
         "receipt": f"HIK-REFUND-{refund.pk}",
         "notes": {
-            "booking_id": str(payment.booking_id),
+            **booking_notes,
             "payment_record_id": str(payment.id),
             "refund_request_id": str(refund.pk),
         },
@@ -118,7 +123,38 @@ def create_provider_refund(refund):
         timeout=20,
     )
 
-    response.raise_for_status()
+    try:
+        response.raise_for_status()
+    except requests.HTTPError as exc:
+        provider_error = {}
+
+        try:
+            error_data = response.json()
+            if isinstance(error_data, dict):
+                provider_error = error_data.get("error", {})
+                if not isinstance(provider_error, dict):
+                    provider_error = {}
+        except ValueError:
+            provider_error = {}
+
+        code = provider_error.get("code")
+        reason = provider_error.get("reason")
+        description = provider_error.get("description")
+
+        detail_parts = ["Razorpay rejected the refund request"]
+
+        if code:
+            detail_parts.append(f"code={code}")
+
+        if reason:
+            detail_parts.append(f"reason={reason}")
+
+        detail = "; ".join(detail_parts)
+
+        if description:
+            detail += f"; description={description}"
+
+        raise RefundProcessingError(detail) from exc
 
     data = response.json()
 
@@ -150,8 +186,10 @@ def update_refund_from_provider(refund, provider_data):
     with transaction.atomic():
         current = (
             RefundRequest.objects
-            .select_for_update()
-            .select_related("payment", "payment__booking", "requester")
+            .select_for_update(of=("self",))
+            .select_related(
+                "payment", "payment__booking", "payment__waterpark_booking", "requester"
+            )
             .get(pk=refund.pk)
         )
 
@@ -222,9 +260,14 @@ def update_refund_from_provider(refund, provider_data):
             details = notification_details.get(current.status)
             if details:
                 notification_type, title, message = details
+                notification_booking = (
+                    {"waterpark_booking": payment.waterpark_booking}
+                    if payment.waterpark_booking_id
+                    else {"booking": payment.booking}
+                )
                 Notification.objects.create(
                     recipient=current.requester,
-                    booking=payment.booking,
+                    **notification_booking,
                     notification_type=notification_type,
                     title=title,
                     message=message,
@@ -250,3 +293,4 @@ def submit_or_refresh_provider_refund(refund):
         data = create_provider_refund(refund)
 
     return update_refund_from_provider(refund, data)
+
