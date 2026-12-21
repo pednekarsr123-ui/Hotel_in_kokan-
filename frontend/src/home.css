@@ -2043,3 +2043,197 @@
     transform: none;
   }
 }
+
+
+/* Homepage promotional heading */
+.konkan-adventure-eyebrow {
+  color: #9b7950;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 2px;
+}
+
+.konkan-adventure-section {
+  margin: 55px 0;
+  padding: 34px;
+  border: 1px solid #e0e9dc;
+  border-radius: 22px;
+  background: linear-gradient(145deg, #ffffff, #f2f8f1);
+  box-shadow: 0 12px 35px rgba(37, 53, 43, 0.07);
+}
+
+.konkan-adventure-heading {
+  max-width: 760px;
+  margin: 0 auto 28px;
+  text-align: center;
+}
+
+.konkan-adventure-heading h2 {
+  margin: 10px 0;
+  color: #244b35;
+  font-size: clamp(25px, 4vw, 38px);
+  line-height: 1.2;
+}
+
+.konkan-adventure-heading > p:last-child {
+  color: #607365;
+  font-size: 15px;
+  line-height: 1.7;
+}
+
+.konkan-adventure-poster {
+  width: 100%;
+  max-width: 1050px;
+  margin: 0 auto;
+  overflow: hidden;
+  border-radius: 16px;
+  background: #eaf1e9;
+  box-shadow: 0 8px 24px rgba(20, 42, 29, 0.13);
+}
+
+.konkan-adventure-poster img {
+  display: block;
+  width: 100%;
+  height: auto;
+  object-fit: contain;
+}
+
+.konkan-adventure-information {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 22px;
+  margin-top: 30px;
+}
+
+.konkan-adventure-card {
+  padding: 25px;
+  border: 1px solid #dce7d9;
+  border-radius: 15px;
+  background: #ffffff;
+}
+
+.konkan-adventure-label {
+  display: inline-block;
+  margin-bottom: 10px;
+  color: #a17d4f;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+}
+
+.konkan-adventure-card h3 {
+  margin: 0 0 8px;
+  color: #294b38;
+  font-size: 21px;
+  line-height: 1.4;
+}
+
+.konkan-adventure-card > p {
+  margin: 0 0 15px;
+  color: #71806f;
+  font-weight: 600;
+}
+
+.konkan-adventure-card ul {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 11px 18px;
+  margin: 16px 0 0;
+  padding-left: 20px;
+  color: #405447;
+  line-height: 1.5;
+}
+
+.konkan-adventure-contact {
+  margin-top: 25px;
+  padding: 25px;
+  border-radius: 15px;
+  background: #244b35;
+  color: #ffffff;
+  text-align: center;
+}
+
+.konkan-adventure-contact h3 {
+  margin: 0 0 8px;
+  font-size: 22px;
+}
+
+.konkan-adventure-contact > p {
+  color: #e0eade;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.konkan-adventure-phone-list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.konkan-adventure-phone-list a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 18px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 30px;
+  background: #ffffff;
+  color: #244b35;
+  font-size: 15px;
+  font-weight: 800;
+  text-decoration: none;
+  transition: 0.2s ease;
+}
+
+.konkan-adventure-phone-list a:hover {
+  background: #e8d6b6;
+  transform: translateY(-2px);
+}
+
+.konkan-adventure-footer {
+  margin-top: 22px;
+  text-align: center;
+}
+
+.konkan-adventure-footer h3 {
+  color: #294b38;
+  font-size: 19px;
+  line-height: 1.5;
+}
+
+.konkan-adventure-footer p {
+  color: #8b704b;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+}
+
+@media (max-width: 700px) {
+  .konkan-adventure-section {
+    padding: 18px;
+    margin: 35px 0;
+  }
+
+  .konkan-adventure-information {
+    grid-template-columns: 1fr;
+  }
+
+  .konkan-adventure-card {
+    padding: 20px;
+  }
+
+  .konkan-adventure-card ul {
+    grid-template-columns: 1fr;
+  }
+
+  .konkan-adventure-phone-list {
+    flex-direction: column;
+  }
+
+  .konkan-adventure-phone-list a {
+    width: 100%;
+    box-sizing: border-box;
+  }
+}

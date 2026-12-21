@@ -13,6 +13,7 @@ import { api } from "./services/api";
 import ToastViewport from "./components/ToastViewport";
 import Waterpark from "./pages/Waterpark";
 import WeddingHall from "./pages/WeddingHall";
+import KonkanAdventureSection from "./components/KonkanAdventureSection";
 
 const API = (
   import.meta.env.VITE_API_URL || "/api"
@@ -517,127 +518,7 @@ export default function App() {
                 </div>
               </section>
 
-              <section className="home-package section-padding" id="packages">
-                <div className="package-heading">
-                  <span className="home-eyebrow home-eyebrow-dark">
-                    YOUR KONKAN GETAWAY
-                  </span>
-
-                  <h2>
-                    Escape the ordinary.
-                    <br />
-                    <i>Experience Kokan Kinara.</i>
-                  </h2>
-
-                  <p>
-                    A refreshing beachside stay with comfortable accommodation,
-                    delicious meals and unforgettable coastal experiences.
-                  </p>
-                </div>
-
-                <div className="package-showcase">
-                  <div className="package-visual">
-                    <img
-                      src="/hotels/IMG-20261112-WA0035.jpg"
-                      alt="Kokan Kinara beachside package"
-                    />
-
-                    <div className="package-image-caption">
-                      <span>YOUR COASTAL ESCAPE</span>
-                      <strong>Shiroda, Sindhudurg</strong>
-                    </div>
-
-                    <div className="package-image-number">01 / 01</div>
-                  </div>
-
-                  <div className="package-information">
-                    <div className="package-topline">
-                      <span>HOTEL KOKAN KINARA</span>
-                      <span className="package-status">SPECIAL PACKAGE</span>
-                    </div>
-
-                    <h3>
-                      One day.
-                      <br />
-                      One night.
-                      <br />
-                      <i>Pure Konkan bliss.</i>
-                    </h3>
-
-                    <p className="package-intro">
-                      Leave the everyday behind and enjoy a relaxing getaway
-                      near the beautiful Shiroda Beach.
-                    </p>
-
-                    <div className="package-inclusions">
-                      <div className="package-inclusion">
-                        <span className="package-icon">01</span>
-                        <div>
-                          <h4>Stay</h4>
-                          <p>
-                            <span>• Comfortable accommodation</span>
-                            <span>• Relaxing setting</span>
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="package-inclusion">
-                        <span className="package-icon">02</span>
-                        <div>
-                          <h4>Food & Dining</h4>
-                          <p>
-                            <span>• Lunch: Veg, Chicken or Bangda Thali</span>
-                            <span>• Dinner: Veg Fried Rice or Chicken</span>
-                            <span>• Breakfast: Included</span>
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="package-inclusion">
-                        <span className="package-icon">03</span>
-                        <div>
-                          <h4>Water Adventures</h4>
-                          <p>
-                            <span>• Boating</span>
-                            <span>• Scuba diving</span>
-                            <span>• Parasailing</span>
-                            <span>• Banana ride</span>
-                            <span>• Bumper ride</span>
-                            <span>• Dolphin sightseeing</span>
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="package-important-note">
-                      <strong>GOOD TO KNOW</strong>
-                      <p>
-                        Water activities are at Shiroda Beach, approximately
-                        1 km away. Watersports timing: 9 AM – 5 PM.
-                      </p>
-                    </div>
-
-                    <div className="package-booking-area">
-                      <a
-                        className="package-whatsapp-button"
-                        href="https://wa.me/919765841729?text=Hello%2C%20I%20am%20interested%20in%20the%20Hotel%20Kokan%20Kinara%201%20Day%201%20Night%20Full%20Package.%20Please%20share%20booking%20details."
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        Enquire on WhatsApp <span>↗</span>
-                      </a>
-
-                      <a className="package-phone-link" href="tel:+919765841729">
-                        Call +91 9765847129
-                      </a>
-                    </div>
-
-                    <p className="package-alternate-contact">
-                      Alternate contact: +91 9067008666
-                    </p>
-                  </div>
-                </div>
-              </section>
+              <KonkanAdventureSection />
 
               <section className="home-gallery section-padding" id="gallery">
                 <div className="home-section-heading">
