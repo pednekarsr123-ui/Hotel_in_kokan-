@@ -76,9 +76,8 @@ def validate_provider_refund(refund, data):
 
 
 def create_provider_refund(refund):
-    key_id, key_secret = get_razorpay_credentials()
-
     payment = refund.payment
+    key_id, key_secret = get_razorpay_credentials(payment)
 
     if payment.status != "captured":
         raise RefundProcessingError(
@@ -161,8 +160,8 @@ def create_provider_refund(refund):
     return validate_provider_refund(refund, data)
 
 
-def fetch_provider_refund(provider_refund_id):
-    key_id, key_secret = get_razorpay_credentials()
+def fetch_provider_refund(provider_refund_id, payment):
+    key_id, key_secret = get_razorpay_credentials(payment)
 
     response = requests.get(
         f"{RAZORPAY_API}/refunds/{provider_refund_id}",
@@ -286,7 +285,8 @@ def submit_or_refresh_provider_refund(refund):
         # Existing provider refund: retrieve its status, do not create
         # another refund.
         data = fetch_provider_refund(
-            refund.provider_refund_id
+            refund.provider_refund_id,
+            refund.payment,
         )
     else:
         # A retry uses the same idempotency key and identical payload.

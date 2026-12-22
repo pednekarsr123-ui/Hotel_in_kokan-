@@ -195,6 +195,14 @@ class Payment(models.Model):
         default="razorpay"
     )
 
+    provider_mode = models.CharField(
+        max_length=10,
+        choices=[("test", "Test"), ("live", "Live")],
+        default="test",
+        db_index=True,
+        help_text="Razorpay credential mode used to create this payment.",
+    )
+
     provider_order_id = models.CharField(
         max_length=100,
         unique=True,

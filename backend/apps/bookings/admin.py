@@ -9,7 +9,6 @@ from .models import (
     PaymentWebhookEvent,
     RefundRequest,
 )
-from .payment_utils import get_razorpay_credentials
 from .refund_utils import submit_or_refresh_provider_refund
 
 
@@ -251,7 +250,7 @@ class RefundRequestAdmin(admin.ModelAdmin):
             )
 
     @admin.action(
-        description="Process approved refunds through Razorpay Test Mode"
+        description="Process approved refunds through the original Razorpay account"
     )
     def process_approved_refunds(self, request, queryset):
         if not self.can_review_refunds(request):
@@ -262,24 +261,8 @@ class RefundRequestAdmin(admin.ModelAdmin):
             )
             return
 
-        # REFUND_ADMIN_TEST_MODE_GUARD
-        try:
-            key_id, _key_secret = get_razorpay_credentials()
-        except Exception:
-            self.message_user(
-                request,
-                "Razorpay credentials are not configured. No refunds were processed.",
-                level=messages.ERROR,
-            )
-            return
-
-        if not isinstance(key_id, str) or not key_id.startswith("rzp_test_"):
-            self.message_user(
-                request,
-                "Refund processing is locked to Razorpay Test Mode in this phase. No refunds were processed.",
-                level=messages.ERROR,
-            )
-            return
+        # Each refund utility selects credentials from its original payment's
+        # persisted provider_mode. This preserves merchant/account matching.
 
         eligible = queryset.filter(
             status__in=("approved", "processing")

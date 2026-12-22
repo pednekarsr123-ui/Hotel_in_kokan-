@@ -5,7 +5,6 @@ import uuid
 
 from decimal import Decimal
 
-from django.conf import settings
 from django.db import transaction
 from django.http import HttpResponse
 from django.utils import timezone
@@ -28,6 +27,9 @@ from .payment_utils import (
     fetch_provider_payment,
     confirm_captured_payment,
     PaymentConfigurationError,
+    get_checkout_provider_mode,
+    get_razorpay_credentials,
+    get_razorpay_webhook_secret,
 )
 from .refund_utils import update_refund_from_provider
 
@@ -129,21 +131,30 @@ def create_payment_order(request):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
+            provider_mode = get_checkout_provider_mode(
+                booking=booking if booking_id is not None else None,
+                waterpark_booking=(
+                    waterpark_booking if waterpark_booking_id is not None else None
+                ),
+            )
+
             payment = Payment.objects.filter(
                 **payment_lookup,
                 user=request.user,
                 status="created",
+                provider_mode=provider_mode,
             ).exclude(
                 provider_order_id__isnull=True
             ).order_by("-created_at").first()
 
             if payment:
+                key_id, _key_secret = get_razorpay_credentials(payment)
                 return Response({
                     "payment_id": payment.id,
                     "order_id": payment.provider_order_id,
                     "amount": int(payment.amount * 100),
                     "currency": payment.currency,
-                    "key_id": settings.RAZORPAY_KEY_ID,
+                    "key_id": key_id,
                 })
 
             payment = Payment.objects.create(
@@ -153,8 +164,10 @@ def create_payment_order(request):
                 currency="INR",
                 receipt=f"{receipt_prefix}-{uuid.uuid4().hex[:8]}",
                 status="created",
+                provider_mode=provider_mode,
             )
 
+            key_id, _key_secret = get_razorpay_credentials(payment)
             order = create_provider_order(payment)
 
             payment.provider_order_id = order["id"]
@@ -165,7 +178,7 @@ def create_payment_order(request):
                 "order_id": order["id"],
                 "amount": order["amount"],
                 "currency": order["currency"],
-                "key_id": settings.RAZORPAY_KEY_ID,
+                "key_id": key_id,
             })
 
     except Booking.DoesNotExist:
@@ -211,13 +224,14 @@ def verify_payment(request):
             order_id,
             provider_payment_id,
             signature,
+            payment,
         ):
             return Response(
                 {"detail": "Payment signature verification failed."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        provider_data = fetch_provider_payment(provider_payment_id)
+        provider_data = fetch_provider_payment(provider_payment_id, payment)
 
         if provider_data.get("id") != provider_payment_id:
             return Response(
@@ -285,21 +299,9 @@ def verify_payment(request):
 @authentication_classes([])
 @permission_classes([AllowAny])
 def razorpay_webhook(request):
-    secret = settings.RAZORPAY_WEBHOOK_SECRET.strip()
-    if not secret:
-        return HttpResponse("Webhook secret not configured", status=503)
-
-    signature = request.headers.get("X-Razorpay-Signature", "")
-    event_id = request.headers.get("X-Razorpay-Event-Id", "")
-    expected = hmac.new(
-        secret.encode("utf-8"),
-        request.body,
-        hashlib.sha256,
-    ).hexdigest()
-
-    if not hmac.compare_digest(expected, signature):
-        return HttpResponse("Invalid signature", status=400)
-
+    # Parse only enough untrusted payload data to locate the persisted payment.
+    # No state changes happen until the raw-body signature is verified with
+    # that payment's mode-specific webhook secret.
     try:
         payload = json.loads(request.body)
     except (json.JSONDecodeError, UnicodeDecodeError):
@@ -310,21 +312,13 @@ def razorpay_webhook(request):
 
     event_type = payload.get("event", "")
     payment_event = event_type == "payment.captured"
-    # Razorpay's official refund.created sample can already carry
-    # status="processed". The event name is not a guaranteed snapshot of
-    # the entity's current status, so validate the entity status itself.
     refund_event_statuses = {
         "refund.created": None,
         "refund.processed": "processed",
         "refund.failed": "failed",
     }
-
-    # Acknowledge event types this application does not consume.
     if not payment_event and event_type not in refund_event_statuses:
         return HttpResponse(status=200)
-
-    if not event_id:
-        event_id = hashlib.sha256(request.body).hexdigest()
 
     payload_data = payload.get("payload")
     if not isinstance(payload_data, dict):
@@ -339,6 +333,9 @@ def razorpay_webhook(request):
         order_id = entity.get("order_id")
         if not provider_payment_id or not order_id:
             return HttpResponse("Payment information missing", status=400)
+        payment = Payment.objects.select_related(
+            "booking", "waterpark_booking"
+        ).filter(provider_order_id=order_id).first()
     else:
         refund_payload = payload_data.get("refund") or {}
         entity = refund_payload.get("entity") if isinstance(refund_payload, dict) else None
@@ -353,6 +350,30 @@ def razorpay_webhook(request):
             return HttpResponse("Refund event status mismatch", status=400)
         if entity.get("status") not in ("pending", "processed", "failed"):
             return HttpResponse("Unknown refund status", status=400)
+        payment = Payment.objects.select_related(
+            "booking", "waterpark_booking"
+        ).filter(provider_payment_id=provider_payment_id).first()
+
+    if payment is None:
+        return HttpResponse("Payment record not found", status=404)
+
+    try:
+        secret = get_razorpay_webhook_secret(payment)
+    except PaymentConfigurationError:
+        return HttpResponse("Webhook secret not configured", status=503)
+
+    signature = request.headers.get("X-Razorpay-Signature", "")
+    expected = hmac.new(
+        secret.encode("utf-8"),
+        request.body,
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(expected, signature):
+        return HttpResponse("Invalid signature", status=400)
+
+    event_id = request.headers.get("X-Razorpay-Event-Id", "")
+    if not event_id:
+        event_id = hashlib.sha256(request.body).hexdigest()
 
     try:
         with transaction.atomic():
@@ -361,43 +382,36 @@ def razorpay_webhook(request):
                 defaults={"event_type": event_type},
             )
             event = PaymentWebhookEvent.objects.select_for_update().get(pk=event.pk)
-
             if event.processed:
                 return HttpResponse(status=200)
 
             if payment_event:
-                payment = Payment.objects.filter(
-                    provider_order_id=order_id,
-                ).first()
-                if not payment:
-                    return HttpResponse("Payment order not found", status=404)
+                payment = Payment.objects.select_for_update().select_related(
+                    "booking", "waterpark_booking"
+                ).get(pk=payment.pk)
                 if (
                     payment.provider_payment_id
                     and payment.provider_payment_id != provider_payment_id
                 ):
                     return HttpResponse("Payment ID mismatch", status=400)
 
-                provider_data = fetch_provider_payment(provider_payment_id)
+                provider_data = fetch_provider_payment(provider_payment_id, payment)
                 if provider_data.get("id") != provider_payment_id:
                     return HttpResponse("Payment ID mismatch", status=400)
                 if provider_data.get("order_id") != order_id:
                     return HttpResponse("Payment order mismatch", status=400)
-
                 confirm_captured_payment(payment, provider_data)
-
             else:
                 refund = RefundRequest.objects.select_related(
                     "payment", "requester", "payment__booking", "payment__waterpark_booking"
-                ).filter(provider_refund_id=provider_refund_id).first()
+                ).filter(
+                    provider_refund_id=provider_refund_id,
+                    payment_id=payment.pk,
+                ).first()
 
-                # The refund creation response may not yet have stored the
-                # provider ID when the first webhook arrives. The request ID
-                # is included in the refund notes to support safe correlation.
                 notes = entity.get("notes") or {}
                 refund_request_id = (
-                    notes.get("refund_request_id")
-                    if isinstance(notes, dict)
-                    else None
+                    notes.get("refund_request_id") if isinstance(notes, dict) else None
                 )
                 if refund is None and refund_request_id is not None:
                     try:
@@ -406,13 +420,13 @@ def razorpay_webhook(request):
                         ).filter(
                             pk=int(refund_request_id),
                             payment__provider_payment_id=provider_payment_id,
+                            payment_id=payment.pk,
                         ).first()
                     except (TypeError, ValueError):
                         refund = None
 
                 if refund is None:
                     return HttpResponse("Refund request not found", status=404)
-
                 update_refund_from_provider(refund, entity)
 
             event.processed = True
@@ -420,8 +434,5 @@ def razorpay_webhook(request):
             event.save(update_fields=["processed", "processed_at"])
 
         return HttpResponse(status=200)
-
     except Exception:
-        # Non-2xx allows the provider to retry delivery. The event remains
-        # unprocessed unless all local validation and updates succeeded.
         return HttpResponse("Webhook processing failed", status=500)

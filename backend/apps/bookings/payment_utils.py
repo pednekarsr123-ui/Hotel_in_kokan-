@@ -26,30 +26,83 @@ class PaymentConfigurationError(Exception):
     pass
 
 
-def get_razorpay_credentials():
-    key_id = settings.RAZORPAY_KEY_ID.strip()
-    key_secret = settings.RAZORPAY_KEY_SECRET.strip()
+def is_live_payment_eligible(payment):
+    """Only Konkan Kinara hotel and its dedicated waterpark use the live account."""
+    if payment is None:
+        return False
+    if payment.waterpark_booking_id is not None:
+        return True
+    if payment.booking_id is not None:
+        hotel = payment.booking.hotel
+        return hotel.slug == "konkan-kinara-shiroda"
+    return False
 
+
+def get_checkout_provider_mode(booking=None, waterpark_booking=None):
+    """Choose live only for the explicitly approved Konkan Kinara surfaces."""
+    if not getattr(settings, "RAZORPAY_LIVE_ENABLED", False):
+        return "test"
+    if waterpark_booking is not None:
+        return "live"
+    if booking is not None and booking.hotel.slug == "konkan-kinara-shiroda":
+        return "live"
+    return "test"
+
+
+def get_razorpay_credentials(payment=None):
+    """Return credentials matching a persisted payment's provider mode."""
+    mode = getattr(payment, "provider_mode", "test") if payment is not None else "test"
+
+    if mode == "live":
+        if not getattr(settings, "RAZORPAY_LIVE_ENABLED", False):
+            raise PaymentConfigurationError("Razorpay live payments are not enabled.")
+        if not is_live_payment_eligible(payment):
+            raise PaymentConfigurationError(
+                "This booking is not permitted to use the Konkan Kinara live merchant account."
+            )
+        key_id = getattr(settings, "RAZORPAY_LIVE_KEY_ID", "").strip()
+        key_secret = getattr(settings, "RAZORPAY_LIVE_KEY_SECRET", "").strip()
+        if not key_id or not key_secret:
+            raise PaymentConfigurationError("Razorpay live credentials are not configured.")
+        if not key_id.startswith("rzp_live_"):
+            raise PaymentConfigurationError("Live mode requires an approved Razorpay live key.")
+        return key_id, key_secret
+
+    key_id = (
+        getattr(settings, "RAZORPAY_TEST_KEY_ID", "").strip()
+        or getattr(settings, "RAZORPAY_KEY_ID", "").strip()
+    )
+    key_secret = (
+        getattr(settings, "RAZORPAY_TEST_KEY_SECRET", "").strip()
+        or getattr(settings, "RAZORPAY_KEY_SECRET", "").strip()
+    )
     if not key_id or not key_secret:
-        raise PaymentConfigurationError(
-            "Razorpay test credentials are not configured."
-        )
-
-    if not settings.RAZORPAY_TEST_MODE:
-        raise PaymentConfigurationError(
-            "Live payments are disabled in this implementation."
-        )
-
+        raise PaymentConfigurationError("Razorpay test credentials are not configured.")
     if not key_id.startswith("rzp_test_"):
-        raise PaymentConfigurationError(
-            "Test mode requires a Razorpay test key."
-        )
-
+        raise PaymentConfigurationError("Test mode requires a Razorpay test key.")
     return key_id, key_secret
 
 
+def get_razorpay_webhook_secret(payment):
+    mode = getattr(payment, "provider_mode", "test")
+    if mode == "live":
+        if not getattr(settings, "RAZORPAY_LIVE_ENABLED", False):
+            raise PaymentConfigurationError("Razorpay live payments are not enabled.")
+        if not is_live_payment_eligible(payment):
+            raise PaymentConfigurationError("Live webhook is not valid for this merchant.")
+        secret = getattr(settings, "RAZORPAY_LIVE_WEBHOOK_SECRET", "").strip()
+    else:
+        secret = (
+            getattr(settings, "RAZORPAY_TEST_WEBHOOK_SECRET", "").strip()
+            or getattr(settings, "RAZORPAY_WEBHOOK_SECRET", "").strip()
+        )
+    if not secret:
+        raise PaymentConfigurationError("Razorpay webhook secret is not configured.")
+    return secret
+
+
 def create_provider_order(payment):
-    key_id, key_secret = get_razorpay_credentials()
+    key_id, key_secret = get_razorpay_credentials(payment)
 
     amount_paise = int(
         (payment.amount * Decimal("100")).quantize(Decimal("1"))
@@ -98,8 +151,8 @@ def create_provider_order(payment):
     return data
 
 
-def verify_checkout_signature(order_id, payment_id, signature):
-    _, key_secret = get_razorpay_credentials()
+def verify_checkout_signature(order_id, payment_id, signature, payment=None):
+    _, key_secret = get_razorpay_credentials(payment)
 
     if not order_id or not payment_id or not signature:
         return False
@@ -115,8 +168,8 @@ def verify_checkout_signature(order_id, payment_id, signature):
     return hmac.compare_digest(expected, signature)
 
 
-def fetch_provider_payment(payment_id):
-    key_id, key_secret = get_razorpay_credentials()
+def fetch_provider_payment(payment_id, payment=None):
+    key_id, key_secret = get_razorpay_credentials(payment)
 
     response = requests.get(
         f"{RAZORPAY_API}/payments/{payment_id}",

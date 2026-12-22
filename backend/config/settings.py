@@ -222,26 +222,42 @@ SECURE_HSTS_SECONDS = config(
 SECURE_HSTS_INCLUDE_SUBDOMAINS = True
 SECURE_HSTS_PRELOAD = True
 
+# Razorpay credentials are separated by mode. Legacy variables remain as
+# test-mode fallbacks so existing local environments keep working.
 RAZORPAY_TEST_MODE = config(
     "RAZORPAY_TEST_MODE",
     default=True,
     cast=bool,
 )
-
-RAZORPAY_KEY_ID = config(
-    "RAZORPAY_KEY_ID",
+RAZORPAY_LIVE_ENABLED = config(
+    "RAZORPAY_LIVE_ENABLED",
+    default=False,
+    cast=bool,
+)
+RAZORPAY_TEST_KEY_ID = config(
+    "RAZORPAY_TEST_KEY_ID",
+    default=config("RAZORPAY_KEY_ID", default=""),
+)
+RAZORPAY_TEST_KEY_SECRET = config(
+    "RAZORPAY_TEST_KEY_SECRET",
+    default=config("RAZORPAY_KEY_SECRET", default=""),
+)
+RAZORPAY_TEST_WEBHOOK_SECRET = config(
+    "RAZORPAY_TEST_WEBHOOK_SECRET",
+    default=config("RAZORPAY_WEBHOOK_SECRET", default=""),
+)
+RAZORPAY_LIVE_KEY_ID = config("RAZORPAY_LIVE_KEY_ID", default="")
+RAZORPAY_LIVE_KEY_SECRET = config("RAZORPAY_LIVE_KEY_SECRET", default="")
+RAZORPAY_LIVE_WEBHOOK_SECRET = config(
+    "RAZORPAY_LIVE_WEBHOOK_SECRET",
     default="",
 )
 
-RAZORPAY_KEY_SECRET = config(
-    "RAZORPAY_KEY_SECRET",
-    default="",
-)
-
-RAZORPAY_WEBHOOK_SECRET = config(
-    "RAZORPAY_WEBHOOK_SECRET",
-    default="",
-)
+# Backward-compatible aliases for older integrations. New payment code uses
+# mode-specific settings above.
+RAZORPAY_KEY_ID = RAZORPAY_TEST_KEY_ID
+RAZORPAY_KEY_SECRET = RAZORPAY_TEST_KEY_SECRET
+RAZORPAY_WEBHOOK_SECRET = RAZORPAY_TEST_WEBHOOK_SECRET
 
 BOOKING_PAYMENT_HOLD_MINUTES = config(
     "BOOKING_PAYMENT_HOLD_MINUTES",

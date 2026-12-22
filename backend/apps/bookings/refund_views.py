@@ -1,4 +1,4 @@
-﻿import logging
+import logging
 from decimal import Decimal, InvalidOperation
 from datetime import timedelta
 
@@ -16,7 +16,6 @@ from django.utils import timezone
 from .models import Payment, RefundRequest
 from apps.waterpark.permissions import is_waterpark_manager
 from .visibility import hidden_record_ids
-from .payment_utils import get_razorpay_credentials
 from .refund_utils import submit_or_refresh_provider_refund, RefundProcessingError
 
 logger = logging.getLogger(__name__)
@@ -355,15 +354,7 @@ def process_owner_refund(request, refund_id):
         return Response({"detail": "Only approved or processing refunds can be processed."},
                         status=status.HTTP_409_CONFLICT)
 
-    # Live and unknown credentials are blocked before the provider utility is called.
-    try:
-        key_id, _key_secret = get_razorpay_credentials()
-    except Exception:
-        return Response({"detail": "Unable to verify provider mode; processing is blocked."},
-                        status=status.HTTP_403_FORBIDDEN)
-    if not isinstance(key_id, str) or not key_id.startswith("rzp_test_"):
-        return Response({"detail": "Refund processing is disabled for live or unverified credentials."},
-                        status=status.HTTP_403_FORBIDDEN)
+    # Provider utilities select credentials from the original payment's persisted mode.
 
     try:
         updated = submit_or_refresh_provider_refund(refund)

@@ -124,23 +124,27 @@ class OwnerRefundWorkflowTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
 
     @patch("apps.bookings.refund_views.submit_or_refresh_provider_refund")
-    @patch("apps.bookings.refund_views.get_razorpay_credentials")
-    def test_live_mode_refund_processing_is_blocked(self, credentials, submit):
+    def test_live_mode_refund_processing_uses_original_payment_utility(self, submit):
+        self.refund.payment.provider_mode = "live"
+        self.refund.payment.save(update_fields=["provider_mode"])
         self.refund.status = "approved"
         self.refund.save(update_fields=["status"])
-        credentials.return_value = ("rzp_live_not_allowed", "not-a-real-secret")
+
+        result = self.refund
+        result.status = "processing"
+        result.provider_refund_id = "rfnd_mock_live_001"
+        submit.return_value = result
 
         response = self.client.post(self.process_url(), {}, format="json")
 
-        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
-        submit.assert_not_called()
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["status"], "processing")
+        submit.assert_called_once_with(self.refund)
 
     @patch("apps.bookings.refund_views.submit_or_refresh_provider_refund")
-    @patch("apps.bookings.refund_views.get_razorpay_credentials")
-    def test_test_mode_processing_uses_refund_utility(self, credentials, submit):
+    def test_test_mode_processing_uses_refund_utility(self, submit):
         self.refund.status = "approved"
         self.refund.save(update_fields=["status"])
-        credentials.return_value = ("rzp_test_mock_key", "mock-secret")
 
         result = self.refund
         result.status = "processing"
@@ -151,4 +155,4 @@ class OwnerRefundWorkflowTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["status"], "processing")
-        submit.assert_called_once()
+        submit.assert_called_once_with(self.refund)

@@ -140,34 +140,42 @@ class PaymentPhaseSixTests(TestCase):
         self.assertEqual(self.booking.status, "confirmed")
 
     @override_settings(
-        RAZORPAY_TEST_MODE=True,
-        RAZORPAY_KEY_ID="rzp_test_example",
-        RAZORPAY_KEY_SECRET="test_secret",
+        RAZORPAY_LIVE_ENABLED=True,
+        RAZORPAY_LIVE_KEY_ID="rzp_live_konkan_testfixture",
+        RAZORPAY_LIVE_KEY_SECRET="live-secret-placeholder",
+        RAZORPAY_TEST_KEY_ID="rzp_test_konkan_testfixture",
+        RAZORPAY_TEST_KEY_SECRET="test-secret-placeholder",
     )
-    @patch("apps.bookings.payment_views.create_provider_order")
-    def test_order_uses_saved_advance_amount(self, mock_order):
-        mock_order.return_value = {
-            "id": "order_test_123",
-            "amount": 600000,
-            "currency": "INR",
-        }
-
-        response = self.client.post(
-            "/api/payments/create-order/",
-            {"booking_id": self.booking.id},
-            format="json"
+    def test_live_credentials_are_restricted_to_konkan_kinara(self):
+        from .payment_utils import (
+            PaymentConfigurationError,
+            get_checkout_provider_mode,
+            get_razorpay_credentials,
         )
 
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data["amount"], 600000)
+        self.hotel.slug = "konkan-kinara-shiroda"
+        self.hotel.save(update_fields=["slug"])
+        self.assertEqual(get_checkout_provider_mode(booking=self.booking), "live")
 
-        payment = Payment.objects.get(booking=self.booking)
-        self.assertEqual(payment.amount, Decimal("6000.00"))
+        live_payment = self.make_payment()
+        live_payment.provider_mode = "live"
+        live_payment.save(update_fields=["provider_mode"])
+        self.assertEqual(
+            get_razorpay_credentials(live_payment)[0],
+            "rzp_live_konkan_testfixture",
+        )
+
+        self.hotel.slug = "rajgad-resort"
+        self.hotel.save(update_fields=["slug"])
+        live_payment.refresh_from_db()
+        self.assertEqual(get_checkout_provider_mode(booking=self.booking), "test")
+        with self.assertRaises(PaymentConfigurationError):
+            get_razorpay_credentials(live_payment)
 
     @override_settings(
         RAZORPAY_TEST_MODE=True,
-        RAZORPAY_KEY_ID="rzp_test_example",
-        RAZORPAY_KEY_SECRET="test_secret",
+        RAZORPAY_TEST_KEY_ID="rzp_test_example",
+        RAZORPAY_TEST_KEY_SECRET="test_secret",
     )
     def test_checkout_signature_validates(self):
         from .payment_utils import verify_checkout_signature
@@ -210,8 +218,8 @@ class PaymentPhaseSixTests(TestCase):
 
     @override_settings(
         RAZORPAY_TEST_MODE=True,
-        RAZORPAY_KEY_ID="rzp_test_example",
-        RAZORPAY_KEY_SECRET="test_secret",
+        RAZORPAY_TEST_KEY_ID="rzp_test_example",
+        RAZORPAY_TEST_KEY_SECRET="test_secret",
     )
     @patch("apps.bookings.payment_views.fetch_provider_payment")
     def test_valid_payment_verification_confirms_booking(self, mock_fetch):
@@ -248,8 +256,8 @@ class PaymentPhaseSixTests(TestCase):
 
     @override_settings(
         RAZORPAY_TEST_MODE=True,
-        RAZORPAY_KEY_ID="rzp_test_example",
-        RAZORPAY_KEY_SECRET="test_secret",
+        RAZORPAY_TEST_KEY_ID="rzp_test_example",
+        RAZORPAY_TEST_KEY_SECRET="test_secret",
     )
     @patch("apps.bookings.payment_views.fetch_provider_payment")
     def test_wrong_amount_does_not_confirm_booking(self, mock_fetch):
@@ -285,8 +293,8 @@ class PaymentPhaseSixTests(TestCase):
 
     @override_settings(
         RAZORPAY_TEST_MODE=True,
-        RAZORPAY_KEY_ID="rzp_test_example",
-        RAZORPAY_KEY_SECRET="test_secret",
+        RAZORPAY_TEST_KEY_ID="rzp_test_example",
+        RAZORPAY_TEST_KEY_SECRET="test_secret",
     )
     @patch("apps.bookings.payment_views.fetch_provider_payment")
     def test_expired_hold_payment_requires_review(self, mock_fetch):
@@ -326,9 +334,9 @@ class PaymentPhaseSixTests(TestCase):
 
     @override_settings(
         RAZORPAY_TEST_MODE=True,
-        RAZORPAY_KEY_ID="rzp_test_example",
-        RAZORPAY_KEY_SECRET="test_secret",
-        RAZORPAY_WEBHOOK_SECRET="webhook_secret",
+        RAZORPAY_TEST_KEY_ID="rzp_test_example",
+        RAZORPAY_TEST_KEY_SECRET="test_secret",
+        RAZORPAY_TEST_WEBHOOK_SECRET="webhook_secret",
     )
     @patch("apps.bookings.payment_views.fetch_provider_payment")
     def test_webhook_captures_payment_and_duplicate_is_idempotent(
@@ -393,7 +401,7 @@ class PaymentPhaseSixTests(TestCase):
         )
 
     @override_settings(
-        RAZORPAY_WEBHOOK_SECRET="webhook_secret",
+        RAZORPAY_TEST_WEBHOOK_SECRET="webhook_secret",
     )
     def test_webhook_rejects_invalid_signature(self):
         body = json.dumps({
@@ -414,8 +422,8 @@ class PaymentPhaseSixTests(TestCase):
 
     @override_settings(
         RAZORPAY_TEST_MODE=True,
-        RAZORPAY_KEY_ID="rzp_test_example",
-        RAZORPAY_KEY_SECRET="test_secret",
+        RAZORPAY_TEST_KEY_ID="rzp_test_example",
+        RAZORPAY_TEST_KEY_SECRET="test_secret",
     )
     @patch("apps.bookings.payment_views.fetch_provider_payment")
     def test_payment_captured_after_booking_cancelled_requires_review(
