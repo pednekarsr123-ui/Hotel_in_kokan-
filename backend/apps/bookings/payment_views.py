@@ -386,7 +386,7 @@ def razorpay_webhook(request):
                 return HttpResponse(status=200)
 
             if payment_event:
-                payment = Payment.objects.select_for_update().select_related(
+                payment = Payment.objects.select_for_update(of=("self",)).select_related(
                     "booking", "waterpark_booking"
                 ).get(pk=payment.pk)
                 if (

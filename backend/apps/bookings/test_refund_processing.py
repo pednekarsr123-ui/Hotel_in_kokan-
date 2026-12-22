@@ -249,7 +249,8 @@ class RefundProcessingTests(TestCase):
         self.assertEqual(refund.status, "succeeded")
 
         mocked_fetch.assert_called_once_with(
-            "rfnd_test_existing"
+            "rfnd_test_existing",
+            self.payment
         )
         mocked_create.assert_not_called()
 
