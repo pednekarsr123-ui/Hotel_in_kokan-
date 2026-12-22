@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+import logging
 import uuid
 
 from decimal import Decimal
@@ -196,7 +197,12 @@ def create_payment_order(request):
             {"detail": str(exc)},
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).error(
+            "Payment order creation failed. Exception type: %s",
+            type(exc).__name__,
+            exc_info=True,
+        )
         return Response(
             {"detail": "Unable to create payment order. Please try again."},
             status=status.HTTP_502_BAD_GATEWAY,
