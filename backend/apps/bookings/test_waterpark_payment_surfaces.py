@@ -241,3 +241,34 @@ class WaterparkPaymentSurfaceTests(TestCase):
         )
         self.assertEqual(notification.waterpark_booking_id, self.booking.pk)
         self.assertIsNone(notification.booking_id)
+
+    @override_settings(
+        RAZORPAY_LIVE_ENABLED=True,
+        RAZORPAY_LIVE_KEY_ID="rzp_live_waterpark_testfixture",
+        RAZORPAY_LIVE_KEY_SECRET="live-waterpark-placeholder",
+        RAZORPAY_LIVE_WEBHOOK_SECRET="live-webhook-placeholder",
+    )
+    def test_waterpark_payments_remain_test_and_reject_live_credentials(self):
+        from .payment_utils import (
+            PaymentConfigurationError,
+            get_checkout_provider_mode,
+            get_razorpay_credentials,
+            get_razorpay_webhook_secret,
+            is_live_payment_eligible,
+        )
+
+        self.assertEqual(
+            get_checkout_provider_mode(waterpark_booking=self.booking),
+            "test",
+        )
+
+        self.payment.provider_mode = "live"
+        self.payment.save(update_fields=["provider_mode"])
+
+        self.assertFalse(is_live_payment_eligible(self.payment))
+
+        with self.assertRaises(PaymentConfigurationError):
+            get_razorpay_credentials(self.payment)
+
+        with self.assertRaises(PaymentConfigurationError):
+            get_razorpay_webhook_secret(self.payment)

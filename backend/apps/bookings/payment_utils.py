@@ -27,11 +27,11 @@ class PaymentConfigurationError(Exception):
 
 
 def is_live_payment_eligible(payment):
-    """Only Konkan Kinara hotel and its dedicated waterpark use the live account."""
+    """Only eligible Konkan Kinara hotel bookings may use the live account."""
     if payment is None:
         return False
     if payment.waterpark_booking_id is not None:
-        return True
+        return False
     if payment.booking_id is not None:
         hotel = payment.booking.hotel
         return hotel.slug == "konkan-kinara-shiroda"
@@ -39,11 +39,11 @@ def is_live_payment_eligible(payment):
 
 
 def get_checkout_provider_mode(booking=None, waterpark_booking=None):
-    """Choose live only for the explicitly approved Konkan Kinara surfaces."""
+    """Choose live only for eligible Konkan Kinara hotel bookings."""
     if not getattr(settings, "RAZORPAY_LIVE_ENABLED", False):
         return "test"
     if waterpark_booking is not None:
-        return "live"
+        return "test"
     if booking is not None and booking.hotel.slug == "konkan-kinara-shiroda":
         return "live"
     return "test"
