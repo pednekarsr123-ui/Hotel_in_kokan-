@@ -11,7 +11,7 @@ def get_payment_hold_minutes():
     try:
         minutes = int(settings.BOOKING_PAYMENT_HOLD_MINUTES)
     except (TypeError, ValueError):
-        minutes = 30
+        minutes = 720
 
     return max(minutes, 1)
 

@@ -19,7 +19,7 @@ from rest_framework.response import Response
 from apps.hotels.models import Room
 
 from .models import Booking, Notification
-from .hold_utils import expire_booking_holds
+from .hold_utils import expire_booking_holds, get_payment_hold_minutes
 from .serializers import BookingSerializer, NotificationSerializer
 from .inventory import get_room_availability
 from .visibility import hidden_record_ids
@@ -56,6 +56,10 @@ class BookingViewSet(viewsets.ModelViewSet):
         return queryset.exclude(
             pk__in=hidden_record_ids(user, "booking")
         )
+
+    def list(self, request, *args, **kwargs):
+        expire_booking_holds()
+        return super().list(request, *args, **kwargs)
 
     def create(self, request, *args, **kwargs):
         with transaction.atomic():
@@ -348,33 +352,10 @@ class BookingViewSet(viewsets.ModelViewSet):
                     )
                 })
 
-            # Payment deadline rules:
-            # More than 6 days before check-in: 5 days from approval.
-            # 6 days or less: 10:00 AM on the check-in date.
-            if (booking.check_in - timezone.localdate(now)).days > 6:
-                payment_deadline = now + timedelta(days=5)
-            else:
-                local_deadline = datetime.combine(
-                    booking.check_in,
-                    time(hour=10, minute=0)
-                )
-                payment_deadline = timezone.make_aware(
-                    local_deadline,
-                    timezone.get_current_timezone()
-                )
-
-            if payment_deadline <= now:
-                return Response(
-                    {
-                        "detail": (
-                            "This booking cannot be approved because "
-                            "the payment deadline of 10:00 AM on the "
-                            "check-in date has already passed. "
-                            "The booking remains pending."
-                        )
-                    },
-                    status=status.HTTP_400_BAD_REQUEST
-                )
+            # Customer receives exactly 12 hours from approval to pay.
+            payment_deadline = now + timedelta(
+                minutes=get_payment_hold_minutes()
+            )
 
             booking.status = "awaiting_payment"
             booking.hold_expires_at = payment_deadline

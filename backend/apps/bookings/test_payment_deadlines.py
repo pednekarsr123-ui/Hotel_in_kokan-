@@ -58,7 +58,7 @@ class BookingPaymentDeadlineTests(APITestCase):
             timezone.get_current_timezone(),
         )
 
-    def test_checkin_more_than_six_days_away_gets_five_day_deadline(self):
+    def test_checkin_more_than_six_days_away_gets_12_hour_deadline(self):
         today = timezone.localdate()
         fixed_now = self.make_local_time(today, 9)
         booking = self.create_booking(today + timedelta(days=10))
@@ -74,7 +74,7 @@ class BookingPaymentDeadlineTests(APITestCase):
         self.assertEqual(booking.status, "awaiting_payment")
         self.assertEqual(
             booking.hold_expires_at,
-            fixed_now + timedelta(days=5),
+            fixed_now + timedelta(hours=12),
         )
 
         notification = Notification.objects.get(
@@ -84,13 +84,13 @@ class BookingPaymentDeadlineTests(APITestCase):
         )
         self.assertIn("Complete payment by this deadline", notification.message)
 
-    def test_checkin_six_days_away_gets_ten_am_deadline(self):
+    def test_checkin_six_days_away_gets_12_hour_deadline(self):
         today = timezone.localdate()
         fixed_now = self.make_local_time(today, 9)
         check_in = today + timedelta(days=6)
         booking = self.create_booking(check_in)
 
-        expected_deadline = self.make_local_time(check_in, 10)
+        expected_deadline = fixed_now + timedelta(hours=12)
 
         with patch("apps.bookings.views.timezone.now", return_value=fixed_now):
             response = self.client.post(
@@ -103,7 +103,7 @@ class BookingPaymentDeadlineTests(APITestCase):
         self.assertEqual(booking.status, "awaiting_payment")
         self.assertEqual(booking.hold_expires_at, expected_deadline)
 
-    def test_passed_ten_am_checkin_deadline_keeps_booking_pending(self):
+    def test_approval_after_ten_am_on_checkin_day_gets_12_hours(self):
         today = timezone.localdate()
         fixed_now = self.make_local_time(today, 10, 1)
         booking = self.create_booking(today)
@@ -113,14 +113,16 @@ class BookingPaymentDeadlineTests(APITestCase):
                 f"/api/bookings/{booking.pk}/approve/"
             )
 
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("deadline", response.data["detail"].lower())
+        self.assertEqual(response.status_code, 200, response.data)
 
         booking.refresh_from_db()
-        self.assertEqual(booking.status, "pending")
-        self.assertIsNone(booking.hold_expires_at)
+        self.assertEqual(booking.status, "awaiting_payment")
+        self.assertEqual(
+            booking.hold_expires_at,
+            fixed_now + timedelta(hours=12),
+        )
 
-        self.assertFalse(
+        self.assertTrue(
             Notification.objects.filter(
                 booking=booking,
                 notification_type="booking_approved",

@@ -142,6 +142,19 @@ class BookingInventoryTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertTrue(response.data["available"])
 
+    def test_customer_booking_list_expires_overdue_payment_hold(self):
+        booking = self.create_booking(
+            status="awaiting_payment",
+            hold_expires_at=timezone.now() - timedelta(minutes=1)
+        )
+
+        response = self.client.get("/api/bookings/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, "expired")
+
     def test_non_overlapping_booking_is_allowed(self):
         self.create_booking(status="confirmed")
 

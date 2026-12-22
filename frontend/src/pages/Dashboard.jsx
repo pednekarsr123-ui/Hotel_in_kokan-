@@ -24,6 +24,18 @@ function statusLabel(value) {
   return String(value || "unknown").replaceAll("_", " ");
 }
 
+function getBookingDisplayStatus(booking, now) {
+  if (booking?.status === "awaiting_payment" && booking.hold_expires_at) {
+    const deadline = new Date(booking.hold_expires_at).getTime();
+
+    if (Number.isFinite(deadline) && deadline <= now) {
+      return "expired";
+    }
+  }
+
+  return booking?.status || "unknown";
+}
+
 function normalizeList(value) {
   if (Array.isArray(value)) return value;
 
@@ -44,6 +56,7 @@ function normalizeList(value) {
 export default function Dashboard() {
   const [user, setUser] = useState(null);
   const [bookings, setBookings] = useState([]);
+  const [currentTime, setCurrentTime] = useState(() => Date.now());
   const [payments, setPayments] = useState([]);
   const [refunds, setRefunds] = useState([]);
 
@@ -167,6 +180,34 @@ export default function Dashboard() {
     }
 
     initialize();
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+
+    const clockInterval = window.setInterval(() => {
+      setCurrentTime(Date.now());
+    }, 1000);
+
+    const bookingInterval = window.setInterval(async () => {
+      try {
+        const bookingData = await api.getBookings();
+
+        if (active) {
+          setBookings(normalizeList(bookingData));
+        }
+      } catch (err) {
+        if (active) {
+          console.warn("Automatic booking refresh failed:", err);
+        }
+      }
+    }, 30000);
+
+    return () => {
+      active = false;
+      window.clearInterval(clockInterval);
+      window.clearInterval(bookingInterval);
+    };
   }, []);
 
   async function handleLogout() {
@@ -410,8 +451,15 @@ export default function Dashboard() {
                       <span>BOOKING #{booking.id}</span>
                       <h3>{booking.hotel_name}</h3>
                     </div>
-                    <span className={`dashboard-status ${booking.status}`}>
-                      {statusLabel(booking.status)}
+                    <span
+                      className={`dashboard-status ${getBookingDisplayStatus(
+                        booking,
+                        currentTime
+                      )}`}
+                    >
+                      {statusLabel(
+                        getBookingDisplayStatus(booking, currentTime)
+                      )}
                     </span>
                   </div>
 
@@ -468,7 +516,10 @@ export default function Dashboard() {
                     </div>
                   )}
 
-                  {booking.status === "awaiting_payment" && (
+                  {getBookingDisplayStatus(booking, currentTime) ===
+                    "awaiting_payment" &&
+                    booking.hold_expires_at &&
+                    new Date(booking.hold_expires_at).getTime() > currentTime && (
                     <div className="dashboard-booking-payment">
                       <strong>Approved - Advance Payment Required</strong>
                       <p>
@@ -496,8 +547,8 @@ export default function Dashboard() {
                   {booking.status === "rejected" && (
                     <p>Your booking request was not accepted by the hotel.</p>
                   )}
-                  {booking.status === "expired" && (
-                    <p>The payment deadline expired and the temporary room hold was released.</p>
+                  {getBookingDisplayStatus(booking, currentTime) === "expired" && (
+                    <p>Your payment time has expired. Please submit a new booking request.</p>
                   )}
                   {booking.status === "cancelled" && (
                     <p>This booking request has been cancelled.</p>
