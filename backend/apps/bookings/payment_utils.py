@@ -136,7 +136,33 @@ def create_provider_order(payment):
         timeout=20,
     )
 
-    response.raise_for_status()
+    if not response.ok:
+        try:
+            response_data = response.json()
+        except ValueError:
+            response_data = {}
+
+        error_data = (
+            response_data.get("error", {})
+            if isinstance(response_data, dict)
+            else {}
+        )
+
+        if not isinstance(error_data, dict):
+            error_data = {}
+
+        safe_details = {}
+        for field in ("code", "description", "field", "reason"):
+            value = error_data.get(field)
+            if isinstance(value, (str, int, float)):
+                safe_details[field] = str(value)[:240]
+
+        raise ValueError(
+            f"Razorpay order request rejected "
+            f"(HTTP {response.status_code}): "
+            f"{safe_details or 'No structured error details returned.'}"
+        )
+
     data = response.json()
 
     if not isinstance(data, dict) or not data.get("id"):
