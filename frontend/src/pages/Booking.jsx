@@ -1,4 +1,4 @@
-﻿
+
 import React, { useEffect, useMemo, useState } from "react";
 import { api } from "../services/api";
 import { showToast } from "../components/ToastViewport";
@@ -301,7 +301,7 @@ export default function Booking() {
         </a>
 
         <div className="owner-login-icon">
-          <span>âœ¦</span>
+          <span>&#10022;</span>
         </div>
 
         <p className="owner-login-eyebrow">YOUR KONKAN JOURNEY</p>
@@ -377,7 +377,7 @@ export default function Booking() {
 
                 {rooms.map(room => (
                   <option key={room.id} value={room.id}>
-                    {room.name} - â‚¹{room.price_per_night} / night
+                    {room.name} - &#8377;{room.price_per_night} / night
                     (Maximum {room.max_guests} guests)
                   </option>
                 ))}
@@ -398,7 +398,7 @@ export default function Booking() {
                 <h3>{selectedRoom.name}</h3>
                 <p>{selectedRoom.description}</p>
                 <strong>
-                  â‚¹{Number(selectedRoom.price_per_night).toLocaleString("en-IN")} / night
+                  &#8377;{Number(selectedRoom.price_per_night).toLocaleString("en-IN")} / night
                 </strong>
                 <p>Maximum guests per room: {selectedRoom.max_guests}</p>
                 <p>Total inventory: {selectedRoom.total_rooms}</p>
@@ -555,7 +555,7 @@ export default function Booking() {
               <div>
                 <span>Price per room / night</span>
                 <strong>
-                  â‚¹{pricePerNight.toLocaleString("en-IN")}
+                  &#8377;{pricePerNight.toLocaleString("en-IN")}
                 </strong>
               </div>
 
@@ -577,21 +577,21 @@ export default function Booking() {
               <div className="booking-total">
                 <span>Estimated total</span>
                 <strong>
-                  â‚¹{totalPrice.toLocaleString("en-IN")}
+                  &#8377;{totalPrice.toLocaleString("en-IN")}
                 </strong>
               </div>
 
               <div>
                 <span>50% advance after approval</span>
                 <strong>
-                  â‚¹{advancePrice.toLocaleString("en-IN")}
+                  &#8377;{advancePrice.toLocaleString("en-IN")}
                 </strong>
               </div>
 
               <div>
                 <span>Remaining balance</span>
                 <strong>
-                  â‚¹{balancePrice.toLocaleString("en-IN")}
+                  &#8377;{balancePrice.toLocaleString("en-IN")}
                 </strong>
               </div>
 
@@ -614,7 +614,7 @@ export default function Booking() {
                 ? "Checking availability..."
                 : "Submit Booking Request"}
 
-            <span>â†’</span>
+            <span>&#8594;</span>
           </button>
         </form>
 
