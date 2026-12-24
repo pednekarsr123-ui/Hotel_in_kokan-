@@ -184,6 +184,14 @@ class Payment(models.Model):
         blank=True,
     )
 
+    hall_booking = models.ForeignKey(
+        "weddinghall.HallBooking",
+        on_delete=models.PROTECT,
+        related_name="payments",
+        null=True,
+        blank=True,
+    )
+
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
@@ -193,6 +201,14 @@ class Payment(models.Model):
     provider = models.CharField(
         max_length=30,
         default="razorpay"
+    )
+
+    provider_account = models.CharField(
+        max_length=10,
+        choices=[("konkan", "Konkan Kinara"), ("rajgad", "Rajgad Resort")],
+        default="konkan",
+        db_index=True,
+        help_text="Merchant account that owns this Razorpay payment.",
     )
 
     provider_mode = models.CharField(
@@ -250,8 +266,9 @@ class Payment(models.Model):
         constraints = [
             models.CheckConstraint(
                 condition=(
-                    models.Q(booking__isnull=False, waterpark_booking__isnull=True)
-                    | models.Q(booking__isnull=True, waterpark_booking__isnull=False)
+                    models.Q(booking__isnull=False, waterpark_booking__isnull=True, hall_booking__isnull=True)
+                    | models.Q(booking__isnull=True, waterpark_booking__isnull=False, hall_booking__isnull=True)
+                    | models.Q(booking__isnull=True, waterpark_booking__isnull=True, hall_booking__isnull=False)
                 ),
                 name="payment_one_booking_type",
             ),
@@ -260,8 +277,10 @@ class Payment(models.Model):
     def __str__(self):
         if self.booking_id is not None:
             booking_label = f"Hotel Booking #{self.booking_id}"
-        else:
+        elif self.waterpark_booking_id is not None:
             booking_label = f"Waterpark Booking #{self.waterpark_booking_id}"
+        else:
+            booking_label = f"Wedding Hall Booking #{self.hall_booking_id}"
 
         return f"Payment #{self.pk} - {booking_label}"
 

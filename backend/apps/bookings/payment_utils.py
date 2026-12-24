@@ -9,6 +9,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.waterpark.models import WaterparkBooking, WaterparkSlot
+from apps.weddinghall.models import HallBooking, HallSlot
 from apps.hotels.models import Hotel
 
 from .models import (
@@ -26,78 +27,112 @@ class PaymentConfigurationError(Exception):
     pass
 
 
-def is_live_payment_eligible(payment):
-    """Only eligible Konkan Kinara hotel bookings may use the live account."""
-    if payment is None:
-        return False
-    if payment.waterpark_booking_id is not None:
-        return False
-    if payment.booking_id is not None:
-        hotel = payment.booking.hotel
-        return hotel.slug == "konkan-kinara-shiroda"
-    return False
-
-
-def get_checkout_provider_mode(booking=None, waterpark_booking=None):
-    """Choose live only for eligible Konkan Kinara hotel bookings."""
-    if not getattr(settings, "RAZORPAY_LIVE_ENABLED", False):
-        return "test"
+def get_checkout_provider_account(booking=None, waterpark_booking=None, hall_booking=None):
+    supplied = sum(value is not None for value in (booking, waterpark_booking, hall_booking))
+    if supplied != 1:
+        raise PaymentConfigurationError("Exactly one supported booking type is required.")
     if waterpark_booking is not None:
-        return "test"
-    if booking is not None and booking.hotel.slug == "konkan-kinara-shiroda":
-        return "live"
-    return "test"
+        return "konkan"
+    if hall_booking is not None:
+        if hall_booking.hall.hotel.slug != "rajgad-resort":
+            raise PaymentConfigurationError("Wedding hall payments must belong to Rajgad Resort.")
+        return "rajgad"
+    slug = booking.hotel.slug
+    if slug == "konkan-kinara-shiroda":
+        return "konkan"
+    if slug == "rajgad-resort":
+        return "rajgad"
+    raise PaymentConfigurationError("No Razorpay merchant account is configured for this hotel.")
+
+
+def get_payment_provider_account(payment):
+    if payment is None:
+        return "konkan"
+    if payment.hall_booking_id:
+        expected = get_checkout_provider_account(hall_booking=payment.hall_booking)
+    elif payment.waterpark_booking_id:
+        expected = "konkan"
+    elif payment.booking_id:
+        expected = get_checkout_provider_account(booking=payment.booking)
+    else:
+        raise PaymentConfigurationError("Payment is not linked to a supported booking.")
+    stored = getattr(payment, "provider_account", expected)
+    if stored == expected:
+        return expected
+    # Before merchant separation, every test-mode payment used the shared
+    # legacy Konkan test account. Preserve those already-created Rajgad orders.
+    if expected == "rajgad" and stored == "konkan" and getattr(payment, "provider_mode", "test") == "test":
+        return "konkan"
+    raise PaymentConfigurationError("Payment merchant account does not match its booking.")
+
+
+def _live_enabled(account):
+    # Live mode is controlled only by the matching merchant-specific switch.
+    return bool(getattr(settings, f"RAZORPAY_{account.upper()}_LIVE_ENABLED", False))
+
+
+def is_live_payment_eligible(payment):
+    try:
+        account = get_payment_provider_account(payment)
+    except PaymentConfigurationError:
+        return False
+    return _live_enabled(account)
+
+
+def get_checkout_provider_mode(booking=None, waterpark_booking=None, hall_booking=None):
+    account = get_checkout_provider_account(
+        booking=booking, waterpark_booking=waterpark_booking, hall_booking=hall_booking
+    )
+    return "live" if _live_enabled(account) else "test"
 
 
 def get_razorpay_credentials(payment=None):
-    """Return credentials matching a persisted payment's provider mode."""
+    account = get_payment_provider_account(payment) if payment is not None else "konkan"
     mode = getattr(payment, "provider_mode", "test") if payment is not None else "test"
+    prefix = f"RAZORPAY_{account.upper()}_{mode.upper()}"
 
     if mode == "live":
-        if not getattr(settings, "RAZORPAY_LIVE_ENABLED", False):
-            raise PaymentConfigurationError("Razorpay live payments are not enabled.")
-        if not is_live_payment_eligible(payment):
-            raise PaymentConfigurationError(
-                "This booking is not permitted to use the Konkan Kinara live merchant account."
-            )
-        key_id = getattr(settings, "RAZORPAY_LIVE_KEY_ID", "").strip()
-        key_secret = getattr(settings, "RAZORPAY_LIVE_KEY_SECRET", "").strip()
+        if not _live_enabled(account):
+            raise PaymentConfigurationError(f"Razorpay live payments are not enabled for {account}.")
+        key_id = getattr(settings, f"{prefix}_KEY_ID", "").strip()
+        key_secret = getattr(settings, f"{prefix}_KEY_SECRET", "").strip()
+        # Backward compatibility for the existing Konkan merchant only.
+        if account == "konkan":
+            key_id = key_id or getattr(settings, "RAZORPAY_LIVE_KEY_ID", "").strip()
+            key_secret = key_secret or getattr(settings, "RAZORPAY_LIVE_KEY_SECRET", "").strip()
         if not key_id or not key_secret:
-            raise PaymentConfigurationError("Razorpay live credentials are not configured.")
+            raise PaymentConfigurationError(f"Razorpay {account} live credentials are not configured.")
         if not key_id.startswith("rzp_live_"):
             raise PaymentConfigurationError("Live mode requires an approved Razorpay live key.")
         return key_id, key_secret
 
-    key_id = (
-        getattr(settings, "RAZORPAY_TEST_KEY_ID", "").strip()
-        or getattr(settings, "RAZORPAY_KEY_ID", "").strip()
-    )
-    key_secret = (
-        getattr(settings, "RAZORPAY_TEST_KEY_SECRET", "").strip()
-        or getattr(settings, "RAZORPAY_KEY_SECRET", "").strip()
-    )
+    key_id = getattr(settings, f"{prefix}_KEY_ID", "").strip()
+    key_secret = getattr(settings, f"{prefix}_KEY_SECRET", "").strip()
+    if account == "konkan":
+        key_id = key_id or getattr(settings, "RAZORPAY_TEST_KEY_ID", "").strip() or getattr(settings, "RAZORPAY_KEY_ID", "").strip()
+        key_secret = key_secret or getattr(settings, "RAZORPAY_TEST_KEY_SECRET", "").strip() or getattr(settings, "RAZORPAY_KEY_SECRET", "").strip()
     if not key_id or not key_secret:
-        raise PaymentConfigurationError("Razorpay test credentials are not configured.")
+        raise PaymentConfigurationError(f"Razorpay {account} test credentials are not configured.")
     if not key_id.startswith("rzp_test_"):
         raise PaymentConfigurationError("Test mode requires a Razorpay test key.")
     return key_id, key_secret
 
 
 def get_razorpay_webhook_secret(payment):
+    account = get_payment_provider_account(payment)
     mode = getattr(payment, "provider_mode", "test")
     if mode == "live":
-        if not getattr(settings, "RAZORPAY_LIVE_ENABLED", False):
-            raise PaymentConfigurationError("Razorpay live payments are not enabled.")
-        if not is_live_payment_eligible(payment):
-            raise PaymentConfigurationError("Live webhook is not valid for this merchant.")
-        secret = getattr(settings, "RAZORPAY_LIVE_WEBHOOK_SECRET", "").strip()
-    else:
-        secret = (
-            getattr(settings, "RAZORPAY_TEST_WEBHOOK_SECRET", "").strip()
-            or getattr(settings, "RAZORPAY_WEBHOOK_SECRET", "").strip()
-        )
+        if not _live_enabled(account):
+            raise PaymentConfigurationError(f"Razorpay live payments are not enabled for {account}.")
+    prefix = f"RAZORPAY_{account.upper()}_{mode.upper()}"
+    secret = getattr(settings, f"{prefix}_WEBHOOK_SECRET", "").strip()
+    if account == "konkan" and not secret:
+        legacy_name = "RAZORPAY_LIVE_WEBHOOK_SECRET" if mode == "live" else "RAZORPAY_TEST_WEBHOOK_SECRET"
+        secret = getattr(settings, legacy_name, "").strip()
+        if not secret:
+            secret = getattr(settings, "RAZORPAY_WEBHOOK_SECRET", "").strip() if mode == "test" else ""
     if not secret:
-        raise PaymentConfigurationError("Razorpay webhook secret is not configured.")
+        raise PaymentConfigurationError(f"Razorpay {account} {mode} webhook secret is not configured.")
     return secret
 
 
@@ -118,11 +153,11 @@ def create_provider_order(payment):
     if payment.booking_id is not None:
         notes["booking_id"] = str(payment.booking_id)
     elif payment.waterpark_booking_id is not None:
-        notes["waterpark_booking_id"] = str(
-            payment.waterpark_booking_id
-        )
+        notes["waterpark_booking_id"] = str(payment.waterpark_booking_id)
+    elif payment.hall_booking_id is not None:
+        notes["hall_booking_id"] = str(payment.hall_booking_id)
     else:
-        raise ValueError("Payment must belong to a booking.")
+        raise ValueError("Payment must belong to a supported booking.")
 
     response = requests.post(
         f"{RAZORPAY_API}/orders",
@@ -212,11 +247,11 @@ def fetch_provider_payment(payment_id, payment=None):
     return data
 
 
-def create_payment_receipt(payment, booking=None, waterpark_booking=None):
-    if payment.status != "captured":
+def create_payment_receipt(payment, booking=None, waterpark_booking=None, hall_booking=None):
+    if payment.status not in ("captured", "refunded"):
         return None
-
-    if (booking is None) == (waterpark_booking is None):
+    supplied = sum(value is not None for value in (booking, waterpark_booking, hall_booking))
+    if supplied != 1:
         raise ValueError("Provide exactly one booking type for the receipt.")
 
     paid_at = payment.paid_at or timezone.now()
@@ -225,137 +260,109 @@ def create_payment_receipt(payment, booking=None, waterpark_booking=None):
     if booking is not None:
         customer = booking.user
         customer_name = customer.get_full_name().strip() or customer.username
-
         snapshot = {
-            "booking_type": "hotel",
-            "payment_id": payment.id,
-            "booking_id": booking.id,
-            "provider": payment.provider,
-            "provider_order_id": payment.provider_order_id or "",
-            "provider_payment_id": payment.provider_payment_id or "",
-            "payment_status": payment.status,
-            "amount_paid": str(payment.amount),
-            "currency": payment.currency,
-            "payment_method": payment.method or "Not provided",
-            "paid_at": local_paid_at.isoformat(),
-            "customer_name": customer_name,
-            "customer_email": customer.email or "",
-            "hotel_name": booking.hotel.name,
-            "hotel_location": booking.hotel.location or "",
+            "booking_type": "hotel", "payment_id": payment.id, "booking_id": booking.id,
+            "provider": payment.provider, "provider_order_id": payment.provider_order_id or "",
+            "provider_payment_id": payment.provider_payment_id or "", "payment_status": payment.status,
+            "amount_paid": str(payment.amount), "currency": payment.currency,
+            "payment_method": payment.method or "Not provided", "paid_at": local_paid_at.isoformat(),
+            "customer_name": customer_name, "customer_email": customer.email or "",
+            "hotel_name": booking.hotel.name, "hotel_location": booking.hotel.location or "",
             "room_name": booking.room.name if booking.room else "Not specified",
-            "check_in": booking.check_in.isoformat(),
-            "check_out": booking.check_out.isoformat(),
-            "guests": booking.guests,
-            "room_count": booking.room_count,
-            "booking_total": str(booking.total_amount),
-            "advance_amount": str(booking.advance_amount),
+            "check_in": booking.check_in.isoformat(), "check_out": booking.check_out.isoformat(),
+            "guests": booking.guests, "room_count": booking.room_count,
+            "booking_total": str(booking.total_amount), "advance_amount": str(booking.advance_amount),
             "balance_amount": str(booking.balance_amount),
         }
         prefix = "HIK"
-
-    else:
+    elif waterpark_booking is not None:
         customer = waterpark_booking.customer
         customer_name = customer.get_full_name().strip() or customer.username
         slot = waterpark_booking.slot
         package = waterpark_booking.package
-
         snapshot = {
-            "booking_type": "waterpark",
-            "payment_id": payment.id,
+            "booking_type": "waterpark", "payment_id": payment.id,
             "waterpark_booking_id": waterpark_booking.id,
             "waterpark_booking_reference": str(waterpark_booking.reference),
-            "provider": payment.provider,
-            "provider_order_id": payment.provider_order_id or "",
+            "provider": payment.provider, "provider_order_id": payment.provider_order_id or "",
             "provider_payment_id": payment.provider_payment_id or "",
-            "payment_status": payment.status,
-            "amount_paid": str(payment.amount),
-            "currency": payment.currency,
-            "payment_method": payment.method or "Not provided",
-            "paid_at": local_paid_at.isoformat(),
-            "customer_name": customer_name,
-            "customer_email": customer.email or "",
-            "package_name": package.name,
-            "visit_date": slot.date.isoformat(),
-            "slot_start": slot.start_time.isoformat(),
-            "slot_end": slot.end_time.isoformat(),
-            "ticket_count": waterpark_booking.ticket_count,
-            "unit_price": str(waterpark_booking.unit_price),
-            "booking_total": str(waterpark_booking.total_amount),
+            "payment_status": payment.status, "amount_paid": str(payment.amount),
+            "currency": payment.currency, "payment_method": payment.method or "Not provided",
+            "paid_at": local_paid_at.isoformat(), "customer_name": customer_name,
+            "customer_email": customer.email or "", "package_name": package.name,
+            "visit_date": slot.date.isoformat(), "slot_start": slot.start_time.isoformat(),
+            "slot_end": slot.end_time.isoformat(), "ticket_count": waterpark_booking.ticket_count,
+            "unit_price": str(waterpark_booking.unit_price), "booking_total": str(waterpark_booking.total_amount),
         }
         prefix = "HIK-WP"
+    else:
+        customer = hall_booking.customer
+        customer_name = customer.get_full_name().strip() or customer.username
+        slot = hall_booking.slot
+        snapshot = {
+            "booking_type": "wedding_hall", "payment_id": payment.id,
+            "hall_booking_id": hall_booking.id, "hall_name": hall_booking.hall.title,
+            "hotel_name": hall_booking.hall.hotel.name,
+            "hall_address": hall_booking.hall.address or hall_booking.hall.hotel.location or "",
+            "event_type": hall_booking.event_type, "expected_guests": hall_booking.expected_guests,
+            "visit_date": slot.date.isoformat(), "slot_start": slot.start_time.isoformat(),
+            "slot_end": slot.end_time.isoformat(), "approved_amount": str(hall_booking.approved_amount),
+            "booking_total": str(hall_booking.approved_amount), "amount_paid": str(payment.amount),
+            "provider": payment.provider, "provider_order_id": payment.provider_order_id or "",
+            "provider_payment_id": payment.provider_payment_id or "", "payment_status": payment.status,
+            "currency": payment.currency, "payment_method": payment.method or "Not provided",
+            "paid_at": local_paid_at.isoformat(), "customer_name": customer_name,
+            "customer_email": customer.email or "",
+        }
+        prefix = "HIK-HALL"
 
-    receipt_number = (
-        f"{prefix}-{local_paid_at.strftime('%Y%m%d')}-{payment.pk:08d}"
-    )
-
-    receipt, created = PaymentReceipt.objects.get_or_create(
+    receipt_number = f"{prefix}-{local_paid_at.strftime('%Y%m%d')}-{payment.pk:08d}"
+    receipt, _created = PaymentReceipt.objects.get_or_create(
         payment=payment,
-        defaults={
-            "receipt_number": receipt_number,
-            "snapshot": snapshot,
-        },
+        defaults={"receipt_number": receipt_number, "snapshot": snapshot},
     )
     return receipt
 
-
 def confirm_captured_payment(payment, provider_data):
     with transaction.atomic():
-        if payment.booking_id is not None and payment.waterpark_booking_id is None:
-            booking = Booking.objects.select_for_update().get(
-                pk=payment.booking_id
-            )
-            waterpark_booking = None
-
-        elif payment.waterpark_booking_id is not None and payment.booking_id is None:
-            # Waterpark booking operations lock the slot before the booking.
-            # Keep the same lock order here to avoid conflicting transactions.
-            initial_booking = WaterparkBooking.objects.only("slot_id").get(
-                pk=payment.waterpark_booking_id
-            )
-            WaterparkSlot.objects.select_for_update().get(
-                pk=initial_booking.slot_id
-            )
-            waterpark_booking = WaterparkBooking.objects.select_for_update().get(
-                pk=payment.waterpark_booking_id
-            )
-            booking = None
-
+        booking = waterpark_booking = hall_booking = None
+        if payment.booking_id is not None and not payment.waterpark_booking_id and not payment.hall_booking_id:
+            booking = Booking.objects.select_for_update(of=("self",)).select_related("hotel", "room", "user").get(pk=payment.booking_id)
+        elif payment.waterpark_booking_id is not None and not payment.booking_id and not payment.hall_booking_id:
+            initial = WaterparkBooking.objects.only("slot_id").get(pk=payment.waterpark_booking_id)
+            WaterparkSlot.objects.select_for_update().get(pk=initial.slot_id)
+            waterpark_booking = WaterparkBooking.objects.select_for_update().select_related(
+                "customer", "package", "slot"
+            ).get(pk=payment.waterpark_booking_id)
+        elif payment.hall_booking_id is not None and not payment.booking_id and not payment.waterpark_booking_id:
+            initial = HallBooking.objects.only("slot_id").get(pk=payment.hall_booking_id)
+            HallSlot.objects.select_for_update().get(pk=initial.slot_id)
+            hall_booking = HallBooking.objects.select_for_update().select_related(
+                "customer", "hall__hotel", "slot"
+            ).get(pk=payment.hall_booking_id)
         else:
-            raise ValueError("Payment must belong to exactly one booking.")
+            raise ValueError("Payment must belong to exactly one supported booking.")
 
         payment = Payment.objects.select_for_update().get(pk=payment.pk)
-
         if payment.status == "captured":
-            if booking is not None:
-                create_payment_receipt(payment, booking=booking)
-            else:
-                create_payment_receipt(
-                    payment,
-                    waterpark_booking=waterpark_booking,
-                )
+            create_payment_receipt(
+                payment, booking=booking, waterpark_booking=waterpark_booking,
+                hall_booking=hall_booking,
+            )
             return payment
-
         if payment.status in ("refunded", "late_paid_review"):
             return payment
 
-        expected_paise = int(
-            (payment.amount * Decimal("100")).quantize(Decimal("1"))
-        )
-
+        expected_paise = int((payment.amount * Decimal("100")).quantize(Decimal("1")))
         provider_payment_id = provider_data.get("id")
-
         if not provider_payment_id:
             raise ValueError("Payment ID is missing.")
-
         if provider_data.get("status") != "captured":
             raise ValueError("Payment has not been captured.")
-
         if provider_data.get("order_id") != payment.provider_order_id:
             raise ValueError("Payment order does not match.")
-
         if int(provider_data.get("amount", -1)) != expected_paise:
             raise ValueError("Payment amount does not match.")
-
         if provider_data.get("currency") != "INR":
             raise ValueError("Payment currency does not match.")
 
@@ -364,132 +371,124 @@ def confirm_captured_payment(payment, provider_data):
         payment.paid_at = timezone.now()
 
         if booking is not None:
-            hold_is_valid = (
+            valid = (
                 booking.status == "awaiting_payment"
                 and booking.hold_expires_at is not None
                 and booking.hold_expires_at > timezone.now()
             )
-
-            if hold_is_valid:
+            if valid:
                 payment.status = "captured"
                 booking.status = "confirmed"
                 booking.save(update_fields=["status"])
-
                 Notification.objects.create(
-                    recipient=booking.user,
-                    booking=booking,
-                    notification_type="booking_confirmed",
-                    title="Booking Confirmed",
-                    message=(
-                        f"Payment received for booking #{booking.id}. "
-                        "Your booking is confirmed."
-                    ),
+                    recipient=booking.user, booking=booking,
+                    notification_type="booking_confirmed", title="Booking Confirmed",
+                    message=f"Payment received for booking #{booking.id}. Your booking is confirmed.",
                 )
-
                 if booking.hotel.owner_id:
                     Notification.objects.create(
-                        recipient=booking.hotel.owner,
-                        booking=booking,
-                        notification_type="payment_received",
-                        title="Booking Payment Received",
-                        message=(
-                            f"Advance payment received for booking #{booking.id}."
-                        ),
+                        recipient=booking.hotel.owner, booking=booking,
+                        notification_type="payment_received", title="Booking Payment Received",
+                        message=f"Advance payment received for booking #{booking.id}.",
                     )
             else:
                 payment.status = "late_paid_review"
                 Notification.objects.create(
-                    recipient=booking.user,
-                    booking=booking,
-                    notification_type="payment_review",
-                    title="Payment Received - Review Required",
-                    message=(
-                        "Payment was received after the booking hold expired "
-                        "or the booking changed. The hotel must review this "
-                        "payment before the booking can be confirmed."
-                    ),
+                    recipient=booking.user, booking=booking,
+                    notification_type="payment_review", title="Payment Received - Review Required",
+                    message="Payment arrived after the booking hold expired or the booking changed. The hotel must review it.",
                 )
 
-        else:
-            hold_is_valid = (
+        elif waterpark_booking is not None:
+            valid = (
                 waterpark_booking.status == "awaiting_payment"
                 and waterpark_booking.reservation_expires_at is not None
                 and waterpark_booking.reservation_expires_at > timezone.now()
             )
-
-            if hold_is_valid:
+            if valid:
                 payment.status = "captured"
                 waterpark_booking.status = "confirmed"
                 waterpark_booking.save(update_fields=["status"])
-
                 Notification.objects.create(
-                    recipient=waterpark_booking.customer,
-                    waterpark_booking=waterpark_booking,
-                    notification_type="booking_confirmed",
-                    title="Waterpark Booking Confirmed",
-                    message=(
-                        "Your waterpark payment has been received. "
-                        "Your booking is confirmed."
-                    ),
+                    recipient=waterpark_booking.customer, waterpark_booking=waterpark_booking,
+                    notification_type="booking_confirmed", title="Waterpark Booking Confirmed",
+                    message="Your waterpark payment has been received. Your booking is confirmed.",
                 )
-                waterpark_hotel = Hotel.objects.select_related("owner").filter(
-                    slug="konkan-kinara-shiroda",
-                ).first()
-                if waterpark_hotel and waterpark_hotel.owner_id:
+                owner_hotel = Hotel.objects.select_related("owner").filter(slug="konkan-kinara-shiroda").first()
+                if owner_hotel and owner_hotel.owner_id:
                     Notification.objects.create(
-                        recipient=waterpark_hotel.owner,
-                        waterpark_booking=waterpark_booking,
-                        notification_type="payment_received",
-                        title="Waterpark Payment Received",
-                        message=(
-                            f"Payment received for waterpark booking "
-                            f"{waterpark_booking.reference}."
-                        ),
+                        recipient=owner_hotel.owner, waterpark_booking=waterpark_booking,
+                        notification_type="payment_received", title="Waterpark Payment Received",
+                        message=f"Payment received for waterpark booking {waterpark_booking.reference}.",
                     )
             else:
                 payment.status = "late_paid_review"
                 Notification.objects.create(
-                    recipient=waterpark_booking.customer,
-                    waterpark_booking=waterpark_booking,
-                    notification_type="payment_review",
-                    title="Waterpark Payment - Review Required",
-                    message=(
-                        "Your waterpark payment was received after the "
-                        "reservation hold expired or the booking changed. "
-                        "The waterpark manager must review this payment."
-                    ),
+                    recipient=waterpark_booking.customer, waterpark_booking=waterpark_booking,
+                    notification_type="payment_review", title="Waterpark Payment - Review Required",
+                    message="Your payment arrived after the reservation expired or changed. The waterpark manager must review it.",
                 )
-                waterpark_hotel = Hotel.objects.select_related("owner").filter(
-                    slug="konkan-kinara-shiroda",
-                ).first()
-                if waterpark_hotel and waterpark_hotel.owner_id:
+                owner_hotel = Hotel.objects.select_related("owner").filter(slug="konkan-kinara-shiroda").first()
+                if owner_hotel and owner_hotel.owner_id:
                     Notification.objects.create(
-                        recipient=waterpark_hotel.owner,
-                        waterpark_booking=waterpark_booking,
-                        notification_type="payment_review",
-                        title="Waterpark Payment Requires Review",
-                        message=(
-                            f"A late payment for waterpark booking "
-                            f"{waterpark_booking.reference} requires review."
-                        ),
+                        recipient=owner_hotel.owner, waterpark_booking=waterpark_booking,
+                        notification_type="payment_review", title="Waterpark Payment Requires Review",
+                        message=f"A late payment for waterpark booking {waterpark_booking.reference} requires review.",
+                    )
+        else:
+            valid = (
+                hall_booking.status == HallBooking.Status.APPROVED
+                and hall_booking.payment_expires_at is not None
+                and hall_booking.payment_expires_at > timezone.now()
+                and hall_booking.approved_amount is not None
+                and hall_booking.approved_amount == payment.amount
+            )
+            if valid:
+                payment.status = "captured"
+                hall_booking.status = HallBooking.Status.CONFIRMED
+                hall_booking.save(update_fields=["status"])
+                Notification.objects.create(
+                    recipient=hall_booking.customer, hall_booking=hall_booking,
+                    notification_type="booking_confirmed", title="Wedding Hall Booking Confirmed",
+                    message=f"Payment received for your {hall_booking.event_type} at {hall_booking.hall.title}. Your hall booking is confirmed.",
+                )
+                if hall_booking.hall.hotel.owner_id:
+                    Notification.objects.create(
+                        recipient=hall_booking.hall.hotel.owner, hall_booking=hall_booking,
+                        notification_type="payment_received", title="Wedding Hall Payment Received",
+                        message=f"Payment received for wedding hall booking #{hall_booking.pk}.",
+                    )
+            else:
+                payment.status = "late_paid_review"
+                another_active_request = HallBooking.objects.filter(
+                    slot_id=hall_booking.slot_id,
+                    status__in=[
+                        HallBooking.Status.PENDING,
+                        HallBooking.Status.APPROVED,
+                        HallBooking.Status.CONFIRMED,
+                        HallBooking.Status.PAYMENT_REVIEW,
+                    ],
+                ).exclude(pk=hall_booking.pk).exists()
+                if not another_active_request:
+                    hall_booking.status = HallBooking.Status.PAYMENT_REVIEW
+                    hall_booking.save(update_fields=["status"])
+                Notification.objects.create(
+                    recipient=hall_booking.customer, hall_booking=hall_booking,
+                    notification_type="payment_review", title="Wedding Hall Payment Requires Review",
+                    message="Your payment was received after the approved payment window or the booking details changed. The Rajgad Resort owner must review it.",
+                )
+                if hall_booking.hall.hotel.owner_id:
+                    Notification.objects.create(
+                        recipient=hall_booking.hall.hotel.owner, hall_booking=hall_booking,
+                        notification_type="payment_review", title="Wedding Hall Payment Requires Review",
+                        message=f"Payment for wedding hall booking #{hall_booking.pk} needs review.",
                     )
 
-        payment.save(update_fields=[
-            "provider_payment_id",
-            "method",
-            "paid_at",
-            "status",
-        ])
-
+        payment.save(update_fields=["provider_payment_id", "method", "paid_at", "status"])
         if payment.status == "captured":
-            if booking is not None:
-                create_payment_receipt(payment, booking=booking)
-            else:
-                create_payment_receipt(
-                    payment,
-                    waterpark_booking=waterpark_booking,
-                )
-
+            create_payment_receipt(
+                payment, booking=booking, waterpark_booking=waterpark_booking,
+                hall_booking=hall_booking,
+            )
         return payment
-
 

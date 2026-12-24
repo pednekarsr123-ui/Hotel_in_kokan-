@@ -15,7 +15,10 @@ from apps.hotels.models import Hotel, Room
 from .models import Booking, Notification, Payment, PaymentWebhookEvent, RefundRequest
 
 
-@override_settings(RAZORPAY_TEST_WEBHOOK_SECRET="refund-webhook-test-secret")
+@override_settings(
+    RAZORPAY_TEST_WEBHOOK_SECRET="refund-webhook-test-secret",
+    RAZORPAY_KONKAN_TEST_WEBHOOK_SECRET="refund-webhook-test-secret",
+)
 class RefundWebhookTests(TestCase):
     def setUp(self):
         self.customer = User.objects.create_user(
@@ -30,7 +33,7 @@ class RefundWebhookTests(TestCase):
         )
         self.hotel = Hotel.objects.create(
             name="Refund Webhook Hotel",
-            slug="refund-webhook-hotel",
+            slug="konkan-kinara-shiroda",
             location="Konkan",
             description="Refund webhook test hotel.",
             owner=self.owner,

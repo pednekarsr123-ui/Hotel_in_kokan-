@@ -1,11 +1,15 @@
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
+from django.utils import timezone
+from unittest.mock import patch
 from django.urls import reverse
 from rest_framework.test import APIClient
 from apps.hotels.models import Hotel
 from .models import HallProfile, HallSlot, HallBooking
+from apps.bookings.models import Payment, PaymentReceipt
+from apps.bookings.payment_utils import confirm_captured_payment
 
 User = get_user_model()
 
@@ -61,3 +65,94 @@ class WeddingHallAccessAndBookingTests(TestCase):
         }, format="json")
         self.assertEqual(response.status_code, 400)
         self.assertFalse(HallBooking.objects.exists())
+
+
+class WeddingHallPaymentWorkflowTests(TestCase):
+    def setUp(self):
+        self.rajgad_owner = User.objects.create_user(username="hall_payment_owner", email="hall-owner@example.test", password="test-password-123")
+        self.customer = User.objects.create_user(username="hall_payment_customer", email="hall-payment-customer@example.test", password="test-password-123")
+        self.rajgad = Hotel.objects.create(owner=self.rajgad_owner, name="Rajgad Resort", slug="rajgad-resort", location="Malewad", description="Test hotel")
+        self.hall = HallProfile.objects.create(hotel=self.rajgad, is_published=True, guest_capacity=250, rental_price=Decimal("50000.00"))
+        self.slot = HallSlot.objects.create(hall=self.hall, date=date.today() + timedelta(days=30), start_time=time(9, 0), end_time=time(17, 0))
+        self.client = APIClient()
+
+    def make_approved_booking(self):
+        return HallBooking.objects.create(
+            hall=self.hall,
+            slot=self.slot,
+            customer=self.customer,
+            event_type="Wedding",
+            expected_guests=120,
+            status=HallBooking.Status.APPROVED,
+            approved_amount=Decimal("50000.00"),
+            payment_expires_at=timezone.now() + timedelta(hours=24),
+            reviewed_by=self.rajgad_owner,
+            reviewed_at=timezone.now(),
+        )
+
+    def test_owner_approval_snapshots_price_and_sets_payment_deadline(self):
+        self.hall.rental_price = Decimal("50000.00")
+        self.hall.save(update_fields=["rental_price"])
+        booking = HallBooking.objects.create(
+            hall=self.hall, slot=self.slot, customer=self.customer,
+            event_type="Wedding", expected_guests=120,
+        )
+        self.client.force_authenticate(self.rajgad_owner)
+        response = self.client.post(
+            f"/api/wedding-hall/owner/bookings/{booking.pk}/approve/",
+            {}, format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, HallBooking.Status.APPROVED)
+        self.assertEqual(booking.approved_amount, Decimal("50000.00"))
+        self.assertIsNotNone(booking.payment_expires_at)
+
+    @override_settings(
+        RAZORPAY_RAJGAD_TEST_KEY_ID="rzp_test_rajgad_fixture",
+        RAZORPAY_RAJGAD_TEST_KEY_SECRET="rajgad-test-secret",
+    )
+    @patch("apps.bookings.payment_views.create_provider_order")
+    def test_hall_payment_order_uses_rajgad_merchant(self, mock_create_order):
+        booking = self.make_approved_booking()
+        mock_create_order.return_value = {
+            "id": "order_rajgad_fixture",
+            "amount": 5000000,
+            "currency": "INR",
+        }
+        self.client.force_authenticate(self.customer)
+        response = self.client.post(
+            "/api/payments/create-order/",
+            {"hall_booking_id": booking.pk},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["key_id"], "rzp_test_rajgad_fixture")
+        payment = Payment.objects.get(hall_booking=booking)
+        self.assertEqual(payment.provider_account, "rajgad")
+        self.assertEqual(payment.provider_mode, "test")
+
+    def test_captured_hall_payment_confirms_booking_and_creates_receipt(self):
+        booking = self.make_approved_booking()
+        payment = Payment.objects.create(
+            hall_booking=booking,
+            user=self.customer,
+            amount=Decimal("50000.00"),
+            currency="INR",
+            provider_account="rajgad",
+            provider_mode="test",
+            provider_order_id="order_hall_capture",
+        )
+        result = confirm_captured_payment(payment, {
+            "id": "pay_hall_capture",
+            "order_id": "order_hall_capture",
+            "amount": 5000000,
+            "currency": "INR",
+            "status": "captured",
+            "method": "upi",
+        })
+        booking.refresh_from_db()
+        payment.refresh_from_db()
+        self.assertEqual(result.status, "captured")
+        self.assertEqual(booking.status, HallBooking.Status.CONFIRMED)
+        self.assertTrue(PaymentReceipt.objects.filter(payment=payment).exists())

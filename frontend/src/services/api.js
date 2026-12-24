@@ -355,6 +355,12 @@ export const api = {
       body: JSON.stringify({ waterpark_booking_id: waterparkBookingId }),
     }),
 
+  createHallPaymentOrder: (hallBookingId) =>
+    request("payments/create-order", {
+      method: "POST",
+      body: JSON.stringify({ hall_booking_id: hallBookingId }),
+    }),
+
   verifyPayment: (paymentData) =>
     request("payments/verify", {
       method: "POST",

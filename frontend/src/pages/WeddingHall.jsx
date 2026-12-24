@@ -128,6 +128,19 @@ export default function WeddingHall({ currentUser, authChecked }) {
     catch (e) { setError(e.message); }
   }
 
+  async function payHallBooking(booking) {
+    setError(""); setMessage("");
+    startHallPayment(
+      booking,
+      async (result) => {
+        setMessage(result.detail || "Wedding hall payment verified.");
+        try { setMyBookings(await api.getMyWeddingHallBookings()); } catch {}
+        await loadPublic();
+      },
+      (paymentError) => setError(paymentError)
+    );
+  }
+
   return <main className="wedding-hall-page">
     <section className="wh-hero">
       <div><span className="wh-eyebrow">RAJGAD RESORT · CELEBRATIONS</span><h1>Make your moments <em>memorable.</em></h1><p>A dedicated venue for weddings, family celebrations and special gatherings in Konkan.</p></div>
@@ -159,7 +172,7 @@ export default function WeddingHall({ currentUser, authChecked }) {
       {(hall.images || []).map(img => <div className="wh-booking-row" key={img.id}><span>{img.caption || img.alt_text || `Photo #${img.id}`}</span><button className="secondary" onClick={() => removeImage(img.id)}>Delete photo</button></div>)}
       {(hall.decoration_packages || []).map(item => <div className="wh-booking-row" key={item.id}><span>{item.name} {item.price != null ? `· ₹${item.price}` : "· Price not set"}</span><div><button onClick={() => editDecoration(item)}>Edit</button><button className="secondary" onClick={() => removeItem("decorations", item.id)}>Delete</button></div></div>)}
       {(hall.shoot_services || []).map(item => <div className="wh-booking-row" key={item.id}><span>{item.title}</span><button className="secondary" onClick={() => removeItem("shoot-services", item.id)}>Delete</button></div>)}
-      <h3>Booking requests</h3>{bookings.length === 0 ? <p>No booking requests yet.</p> : bookings.map(b => <article className="wh-booking-row" key={b.id}><div><strong>{b.event_type}</strong><p>{b.customer_email} · {b.expected_guests} guests · {b.slot_details?.date} {b.slot_details?.start_time}</p><small>Status: {b.status}</small></div>{b.status === "pending" && <div><button onClick={() => decide(b.id,"approve")}>Approve</button><button className="secondary" onClick={() => decide(b.id,"reject")}>Reject</button></div>}</article>)}
+      <h3>Booking requests</h3>{bookings.length === 0 ? <p>No booking requests yet.</p> : bookings.map(b => <article className="wh-booking-row" key={b.id}><div><strong>{b.event_type}</strong><p>{b.customer_email} · {b.expected_guests} guests · {b.slot_details?.date} {b.slot_details?.start_time}</p><small>Status: {b.status}{b.approved_amount != null ? ` · Approved amount: ₹${b.approved_amount}` : ""}</small></div>{b.status === "pending" && <div><button onClick={() => decide(b.id,"approve")}>Approve</button><button className="secondary" onClick={() => decide(b.id,"reject")}>Reject</button></div>}</article>)}
       <h3>Availability slots</h3>{slots.map(s => <div className="wh-booking-row" key={s.id}><span>{s.date} · {s.start_time}–{s.end_time} · {s.is_available ? "Available" : "Unavailable"}</span><button onClick={() => toggleSlot(s)}>{s.is_available ? "Disable" : "Enable"}</button></div>)}
     </section> : <>
       {payload?.published && payload.hall ? <>
@@ -167,9 +180,9 @@ export default function WeddingHall({ currentUser, authChecked }) {
         <section className="wh-section"><h2>Hall gallery</h2>{payload.hall.images?.length ? <div className="wh-gallery">{payload.hall.images.map(img => <figure key={img.id}><img src={img.image_url} alt={img.alt_text || img.caption || "Rajgad wedding hall"}/>{img.caption && <figcaption>{img.caption}</figcaption>}</figure>)}</div> : <p>Hall photographs will be added by the Rajgad Resort owner.</p>}</section>
         <section className="wh-section"><h2>Decoration options</h2><div className="wh-cards">{payload.hall.decoration_packages?.filter(x => x.is_active).map(item => <article key={item.id}><h3>{item.name}</h3><p>{item.description}</p>{item.price != null && <strong>₹{item.price}</strong>}</article>)}</div></section>
         <section className="wh-section"><h2>Wedding photography & videography</h2>{payload.hall.wedding_shoot_video_url && <a href={payload.hall.wedding_shoot_video_url} target="_blank" rel="noreferrer">Watch wedding-shoot video</a>}{payload.hall.shoot_services?.filter(x => x.is_active).map(x => <p key={x.id}><strong>{x.title}</strong> — {x.description} {x.price != null && `· ₹${x.price}`} {x.video_url && <a href={x.video_url} target="_blank" rel="noreferrer">View video</a>}</p>)}</section>
-        <section className="wh-section"><h2>Request your date</h2><form className="wh-form wh-book-form" onSubmit={submitBooking}><label>Available date and time<select required value={selectedSlot} onChange={e => setSelectedSlot(e.target.value)}><option value="">Choose a slot</option>{availableSlots.map(s => <option key={s.id} value={s.id}>{s.date} · {s.start_time}–{s.end_time}</option>)}</select></label><label>Event type<input required value={eventType} onChange={e => setEventType(e.target.value)}/></label><label>Expected guests<input type="number" min="1" required value={guests} onChange={e => setGuests(e.target.value)}/></label><label>Additional notes<textarea value={notes} onChange={e => setNotes(e.target.value)}/></label><button type="submit">Send booking request</button><small>Submitting a request does not confirm the hall or require payment. The owner will review it.</small></form></section>
+        <section className="wh-section"><h2>Request your date</h2><form className="wh-form wh-book-form" onSubmit={submitBooking}><label>Available date and time<select required value={selectedSlot} onChange={e => setSelectedSlot(e.target.value)}><option value="">Choose a slot</option>{availableSlots.map(s => <option key={s.id} value={s.id}>{s.date} · {s.start_time}–{s.end_time}</option>)}</select></label><label>Event type<input required value={eventType} onChange={e => setEventType(e.target.value)}/></label><label>Expected guests<input type="number" min="1" required value={guests} onChange={e => setGuests(e.target.value)}/></label><label>Additional notes<textarea value={notes} onChange={e => setNotes(e.target.value)}/></label><button type="submit">Send booking request</button><small>Submitting a request does not confirm the hall or require payment. The owner will review it. If approved, you can pay the owner-approved amount from My hall booking requests.</small></form></section>
       </> : <section className="wh-unpublished"><h2>Rajgad Mangal Karyalay</h2><p>The wedding-hall listing is being prepared. The Rajgad Resort owner will publish confirmed photographs, capacity, prices and available dates here.</p></section>}
-      {currentUser && <section className="wh-section"><h2>My hall booking requests</h2>{myBookings.length ? myBookings.map(b => <p key={b.id}>Request #{b.id} · {b.event_type} · {b.slot_details?.date || b.slot} · <strong>{b.status}</strong></p>) : <p>You have not submitted a hall request yet.</p>}</section>}
+      {currentUser && <section className="wh-section"><h2>My hall booking requests</h2>{myBookings.length ? myBookings.map(b => <article className="wh-booking-row" key={b.id}><div><strong>Request #{b.id} · {b.event_type}</strong><p>{b.slot_details?.date || b.slot} · {b.slot_details?.start_time || ""} · {b.expected_guests} guests</p><small>Status: {b.status}{b.approved_amount != null ? ` · Approved amount: ₹${b.approved_amount}` : ""}</small>{b.status === "approved" && b.payment_expires_at && <small> Pay before: {new Date(b.payment_expires_at).toLocaleString("en-IN")}</small>}</div>{b.status === "approved" && b.payment_expires_at && new Date(b.payment_expires_at).getTime() > Date.now() && <button onClick={() => payHallBooking(b)}>Pay now</button>}{b.status === "approved" && b.payment_expires_at && new Date(b.payment_expires_at).getTime() <= Date.now() && <small>Payment window expired. Please contact the Rajgad Resort owner.</small>}</article>) : <p>You have not submitted a hall request yet.</p>}</section>}
     </>}
   </main>;
 }

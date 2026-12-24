@@ -34,6 +34,7 @@ class PaymentPhaseSixTests(TestCase):
 
         self.hotel = Hotel.objects.create(
             name="Payment Test Hotel",
+            slug="konkan-kinara-shiroda",
             location="Konkan",
             owner=self.owner
         )
@@ -140,11 +141,11 @@ class PaymentPhaseSixTests(TestCase):
         self.assertEqual(self.booking.status, "confirmed")
 
     @override_settings(
-        RAZORPAY_LIVE_ENABLED=True,
-        RAZORPAY_LIVE_KEY_ID="rzp_live_konkan_testfixture",
-        RAZORPAY_LIVE_KEY_SECRET="live-secret-placeholder",
-        RAZORPAY_TEST_KEY_ID="rzp_test_konkan_testfixture",
-        RAZORPAY_TEST_KEY_SECRET="test-secret-placeholder",
+        RAZORPAY_KONKAN_LIVE_ENABLED=True,
+        RAZORPAY_KONKAN_LIVE_KEY_ID="rzp_live_konkan_testfixture",
+        RAZORPAY_KONKAN_LIVE_KEY_SECRET="live-secret-placeholder",
+        RAZORPAY_KONKAN_TEST_KEY_ID="rzp_test_konkan_testfixture",
+        RAZORPAY_KONKAN_TEST_KEY_SECRET="test-secret-placeholder",
     )
     def test_live_credentials_are_restricted_to_konkan_kinara(self):
         from .payment_utils import (
@@ -173,9 +174,63 @@ class PaymentPhaseSixTests(TestCase):
             get_razorpay_credentials(live_payment)
 
     @override_settings(
+        RAZORPAY_KONKAN_LIVE_ENABLED=True,
+        RAZORPAY_KONKAN_LIVE_KEY_ID="rzp_live_konkan_fixture",
+        RAZORPAY_KONKAN_LIVE_KEY_SECRET="konkan-live-secret",
+        RAZORPAY_RAJGAD_LIVE_ENABLED=True,
+        RAZORPAY_RAJGAD_LIVE_KEY_ID="rzp_live_rajgad_fixture",
+        RAZORPAY_RAJGAD_LIVE_KEY_SECRET="rajgad-live-secret",
+    )
+    def test_each_hotel_uses_its_own_live_merchant_credentials(self):
+        from .payment_utils import (
+            get_checkout_provider_account,
+            get_checkout_provider_mode,
+            get_razorpay_credentials,
+        )
+
+        self.hotel.slug = "konkan-kinara-shiroda"
+        self.hotel.save(update_fields=["slug"])
+        self.assertEqual(get_checkout_provider_account(booking=self.booking), "konkan")
+        self.assertEqual(get_checkout_provider_mode(booking=self.booking), "live")
+        konkan_payment = self.make_payment()
+        konkan_payment.provider_mode = "live"
+        konkan_payment.save(update_fields=["provider_mode"])
+        self.assertEqual(get_razorpay_credentials(konkan_payment)[0], "rzp_live_konkan_fixture")
+
+        self.hotel.slug = "rajgad-resort"
+        self.hotel.save(update_fields=["slug"])
+        rajgad_payment = Payment.objects.create(
+            booking=self.booking, user=self.user,
+            provider_order_id="order_rajgad_live_fixture",
+            amount=Decimal("6000.00"), currency="INR",
+            provider_account="rajgad", provider_mode="live",
+        )
+        self.assertEqual(get_checkout_provider_account(booking=self.booking), "rajgad")
+        self.assertEqual(get_checkout_provider_mode(booking=self.booking), "live")
+        self.assertEqual(get_razorpay_credentials(rajgad_payment)[0], "rzp_live_rajgad_fixture")
+
+    @override_settings(
+        RAZORPAY_KONKAN_TEST_KEY_ID="rzp_test_legacy_konkan",
+        RAZORPAY_KONKAN_TEST_KEY_SECRET="legacy-konkan-test-secret",
+    )
+    def test_existing_rajgad_test_payment_keeps_legacy_merchant(self):
+        from .payment_utils import get_razorpay_credentials
+
+        self.hotel.slug = "rajgad-resort"
+        self.hotel.save(update_fields=["slug"])
+        legacy_payment = self.make_payment()
+        self.assertEqual(legacy_payment.provider_account, "konkan")
+        self.assertEqual(
+            get_razorpay_credentials(legacy_payment)[0],
+            "rzp_test_legacy_konkan",
+        )
+
+    @override_settings(
         RAZORPAY_TEST_MODE=True,
         RAZORPAY_TEST_KEY_ID="rzp_test_example",
         RAZORPAY_TEST_KEY_SECRET="test_secret",
+        RAZORPAY_KONKAN_TEST_KEY_ID="rzp_test_example",
+        RAZORPAY_KONKAN_TEST_KEY_SECRET="test_secret",
     )
     def test_checkout_signature_validates(self):
         from .payment_utils import verify_checkout_signature
@@ -220,6 +275,8 @@ class PaymentPhaseSixTests(TestCase):
         RAZORPAY_TEST_MODE=True,
         RAZORPAY_TEST_KEY_ID="rzp_test_example",
         RAZORPAY_TEST_KEY_SECRET="test_secret",
+        RAZORPAY_KONKAN_TEST_KEY_ID="rzp_test_example",
+        RAZORPAY_KONKAN_TEST_KEY_SECRET="test_secret",
     )
     @patch("apps.bookings.payment_views.fetch_provider_payment")
     def test_valid_payment_verification_confirms_booking(self, mock_fetch):
@@ -258,6 +315,8 @@ class PaymentPhaseSixTests(TestCase):
         RAZORPAY_TEST_MODE=True,
         RAZORPAY_TEST_KEY_ID="rzp_test_example",
         RAZORPAY_TEST_KEY_SECRET="test_secret",
+        RAZORPAY_KONKAN_TEST_KEY_ID="rzp_test_example",
+        RAZORPAY_KONKAN_TEST_KEY_SECRET="test_secret",
     )
     @patch("apps.bookings.payment_views.fetch_provider_payment")
     def test_wrong_amount_does_not_confirm_booking(self, mock_fetch):
@@ -295,6 +354,8 @@ class PaymentPhaseSixTests(TestCase):
         RAZORPAY_TEST_MODE=True,
         RAZORPAY_TEST_KEY_ID="rzp_test_example",
         RAZORPAY_TEST_KEY_SECRET="test_secret",
+        RAZORPAY_KONKAN_TEST_KEY_ID="rzp_test_example",
+        RAZORPAY_KONKAN_TEST_KEY_SECRET="test_secret",
     )
     @patch("apps.bookings.payment_views.fetch_provider_payment")
     def test_expired_hold_payment_requires_review(self, mock_fetch):
@@ -336,7 +397,10 @@ class PaymentPhaseSixTests(TestCase):
         RAZORPAY_TEST_MODE=True,
         RAZORPAY_TEST_KEY_ID="rzp_test_example",
         RAZORPAY_TEST_KEY_SECRET="test_secret",
+        RAZORPAY_KONKAN_TEST_KEY_ID="rzp_test_example",
+        RAZORPAY_KONKAN_TEST_KEY_SECRET="test_secret",
         RAZORPAY_TEST_WEBHOOK_SECRET="webhook_secret",
+        RAZORPAY_KONKAN_TEST_WEBHOOK_SECRET="webhook_secret",
     )
     @patch("apps.bookings.payment_views.fetch_provider_payment")
     def test_webhook_captures_payment_and_duplicate_is_idempotent(
@@ -402,6 +466,7 @@ class PaymentPhaseSixTests(TestCase):
 
     @override_settings(
         RAZORPAY_TEST_WEBHOOK_SECRET="webhook_secret",
+        RAZORPAY_KONKAN_TEST_WEBHOOK_SECRET="webhook_secret",
     )
     def test_webhook_rejects_invalid_signature(self):
         body = json.dumps({
@@ -424,6 +489,8 @@ class PaymentPhaseSixTests(TestCase):
         RAZORPAY_TEST_MODE=True,
         RAZORPAY_TEST_KEY_ID="rzp_test_example",
         RAZORPAY_TEST_KEY_SECRET="test_secret",
+        RAZORPAY_KONKAN_TEST_KEY_ID="rzp_test_example",
+        RAZORPAY_KONKAN_TEST_KEY_SECRET="test_secret",
     )
     @patch("apps.bookings.payment_views.fetch_provider_payment")
     def test_payment_captured_after_booking_cancelled_requires_review(

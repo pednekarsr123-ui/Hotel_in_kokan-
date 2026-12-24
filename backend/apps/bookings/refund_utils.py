@@ -94,11 +94,12 @@ def create_provider_refund(refund):
     # Stable key: every retry of this refund uses the same key.
     idempotency_key = f"HIK-refund-{refund.pk}"
 
-    booking_notes = (
-        {"waterpark_booking_id": str(payment.waterpark_booking_id)}
-        if payment.waterpark_booking_id
-        else {"booking_id": str(payment.booking_id)}
-    )
+    if payment.waterpark_booking_id:
+        booking_notes = {"waterpark_booking_id": str(payment.waterpark_booking_id)}
+    elif payment.hall_booking_id:
+        booking_notes = {"hall_booking_id": str(payment.hall_booking_id)}
+    else:
+        booking_notes = {"booking_id": str(payment.booking_id)}
     payload = {
         "amount": amount_paise,
         "receipt": f"HIK-REFUND-{refund.pk}",
@@ -187,7 +188,7 @@ def update_refund_from_provider(refund, provider_data):
             RefundRequest.objects
             .select_for_update(of=("self",))
             .select_related(
-                "payment", "payment__booking", "payment__waterpark_booking", "requester"
+                "payment", "payment__booking", "payment__waterpark_booking", "payment__hall_booking", "requester"
             )
             .get(pk=refund.pk)
         )
@@ -259,11 +260,12 @@ def update_refund_from_provider(refund, provider_data):
             details = notification_details.get(current.status)
             if details:
                 notification_type, title, message = details
-                notification_booking = (
-                    {"waterpark_booking": payment.waterpark_booking}
-                    if payment.waterpark_booking_id
-                    else {"booking": payment.booking}
-                )
+                if payment.waterpark_booking_id:
+                    notification_booking = {"waterpark_booking": payment.waterpark_booking}
+                elif payment.hall_booking_id:
+                    notification_booking = {"hall_booking": payment.hall_booking}
+                else:
+                    notification_booking = {"booking": payment.booking}
                 Notification.objects.create(
                     recipient=current.requester,
                     **notification_booking,

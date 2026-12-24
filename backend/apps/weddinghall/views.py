@@ -1,6 +1,9 @@
 import logging
+from decimal import Decimal
+from datetime import timedelta
 
 import cloudinary.uploader
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -190,7 +193,7 @@ class OwnerHallItemView(APIView):
         if resource not in models:
             return Response({"detail": "Unknown wedding-hall resource."}, status=404)
         obj = get_object_or_404(models[resource], pk=item_id, hall=hall)
-        if resource == "slots" and obj.bookings.filter(status__in=["pending", "approved"]).exists():
+        if resource == "slots" and obj.bookings.filter(status__in=["pending", "approved", "confirmed", "payment_review"]).exists():
             return Response({"detail": "A slot with active booking requests cannot be deleted."}, status=409)
         obj.delete()
         return Response(status=204)
@@ -243,11 +246,29 @@ class OwnerHallBookingDecisionView(APIView):
             booking = get_object_or_404(HallBooking.objects.select_for_update(), pk=booking_id, hall=hall)
             if booking.status != HallBooking.Status.PENDING:
                 return Response({"detail": "Only pending hall requests can be reviewed."}, status=409)
-            booking.status = HallBooking.Status.APPROVED if decision == "approve" else HallBooking.Status.REJECTED
+            if decision == "approve":
+                approved_amount = booking.hall.rental_price
+                if approved_amount is None or approved_amount < Decimal("1.00"):
+                    return Response(
+                        {"detail": "Set the hall rental price to at least INR 1.00 before approving payment."},
+                        status=400,
+                    )
+                booking.status = HallBooking.Status.APPROVED
+                booking.approved_amount = approved_amount
+                booking.payment_expires_at = timezone.now() + timedelta(
+                    hours=max(1, int(getattr(settings, "HALL_PAYMENT_HOLD_HOURS", 24)))
+                )
+            else:
+                booking.status = HallBooking.Status.REJECTED
+                booking.approved_amount = None
+                booking.payment_expires_at = None
             booking.decision_note = str(request.data.get("decision_note", ""))[:4000]
             booking.reviewed_by = request.user
             booking.reviewed_at = timezone.now()
-            booking.save(update_fields=["status", "decision_note", "reviewed_by", "reviewed_at"])
+            booking.save(update_fields=[
+                "status", "decision_note", "reviewed_by", "reviewed_at",
+                "approved_amount", "payment_expires_at",
+            ])
             decision_title = (
                 "Wedding Hall Request Approved"
                 if decision == "approve"
@@ -257,6 +278,12 @@ class OwnerHallBookingDecisionView(APIView):
                 f"Your {booking.event_type} request for {booking.hall.title} was "
                 f"{booking.status}."
             )
+            if decision == "approve":
+                decision_message += (
+                    f" Approved amount: INR {booking.approved_amount}. "
+                    "You can now pay from My hall booking requests. "
+                    f"Payment deadline: {booking.payment_expires_at:%d %b %Y, %I:%M %p}."
+                )
             if booking.decision_note:
                 decision_message += f" Owner note: {booking.decision_note}"
             Notification.objects.create(

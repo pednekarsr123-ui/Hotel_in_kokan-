@@ -1,0 +1,79 @@
+# Hotel in Konkan - Backend Environment Template
+# Copy values into backend/.env locally. Never commit backend/.env.
+# Never put real credentials in this template.
+
+DEBUG=True
+SECRET_KEY=replace-with-a-long-random-local-development-secret
+ALLOWED_HOSTS=127.0.0.1,localhost
+FRONTEND_ORIGIN=http://localhost:5173
+CSRF_TRUSTED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+
+DB_ENGINE=postgres
+DB_NAME=hotelinkonkan_db
+DB_USER=postgres
+DB_PASSWORD=SET_LOCALLY
+DB_HOST=localhost
+DB_PORT=5432
+
+# Global safety switch: keep Test Mode enabled during development.
+RAZORPAY_TEST_MODE=True
+RAZORPAY_LIVE_ENABLED=False
+
+# Legacy compatibility variables.
+# Retain while historical payments and integrations may depend on them.
+RAZORPAY_KEY_ID=rzp_test_REPLACE_LOCALLY
+RAZORPAY_KEY_SECRET=REPLACE_LOCALLY
+RAZORPAY_WEBHOOK_SECRET=REPLACE_LOCALLY
+
+RAZORPAY_TEST_KEY_ID=rzp_test_REPLACE_LOCALLY
+RAZORPAY_TEST_KEY_SECRET=REPLACE_LOCALLY
+RAZORPAY_TEST_WEBHOOK_SECRET=REPLACE_LOCALLY
+
+RAZORPAY_LIVE_KEY_ID=
+RAZORPAY_LIVE_KEY_SECRET=
+RAZORPAY_LIVE_WEBHOOK_SECRET=
+
+# Konkan Kinara merchant account.
+RAZORPAY_KONKAN_TEST_KEY_ID=rzp_test_REPLACE_LOCALLY
+RAZORPAY_KONKAN_TEST_KEY_SECRET=REPLACE_LOCALLY
+RAZORPAY_KONKAN_TEST_WEBHOOK_SECRET=REPLACE_LOCALLY
+
+RAZORPAY_KONKAN_LIVE_ENABLED=False
+RAZORPAY_KONKAN_LIVE_KEY_ID=
+RAZORPAY_KONKAN_LIVE_KEY_SECRET=
+RAZORPAY_KONKAN_LIVE_WEBHOOK_SECRET=
+
+# Rajgad Resort merchant account.
+RAZORPAY_RAJGAD_TEST_KEY_ID=rzp_test_REPLACE_LOCALLY
+RAZORPAY_RAJGAD_TEST_KEY_SECRET=REPLACE_LOCALLY
+RAZORPAY_RAJGAD_TEST_WEBHOOK_SECRET=REPLACE_LOCALLY
+
+RAZORPAY_RAJGAD_LIVE_ENABLED=False
+RAZORPAY_RAJGAD_LIVE_KEY_ID=
+RAZORPAY_RAJGAD_LIVE_KEY_SECRET=
+RAZORPAY_RAJGAD_LIVE_WEBHOOK_SECRET=
+
+# Booking payment windows.
+BOOKING_PAYMENT_HOLD_MINUTES=30
+HALL_PAYMENT_HOLD_HOURS=24
+
+# Transactional email.
+EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend
+EMAIL_HOST=smtp.gmail.com
+EMAIL_PORT=587
+EMAIL_USE_TLS=True
+EMAIL_HOST_USER=REPLACE_LOCALLY
+EMAIL_HOST_PASSWORD=REPLACE_LOCALLY
+DEFAULT_FROM_EMAIL=Hotel in Konkan <no-reply@example.com>
+SEND_TRANSACTIONAL_NOTIFICATION_EMAILS=False
+
+# Production notes:
+# - Use DEBUG=False and a strong unique SECRET_KEY.
+# - Configure production hosts, CORS and CSRF trusted origins.
+# - Enable secure cookies and HTTPS.
+# - Use verified email credentials and sender identity.
+# - Keep live payment switches disabled until the authorized merchant
+#   account holder completes supervised live-payment readiness checks.
+# - Configure each merchant's own API credentials and webhook secret.
+# - Do not remove legacy variables until historical payment compatibility
+#   and integrations have been fully verified.

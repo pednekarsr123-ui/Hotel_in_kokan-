@@ -19,46 +19,36 @@ from .visibility import hidden_record_ids
 from .refund_utils import submit_or_refresh_provider_refund, RefundProcessingError
 
 logger = logging.getLogger(__name__)
+
+# These states reserve refundable balance while a request is awaiting completion.
+RESERVED_REFUND_STATUSES = ("pending", "approved", "processing")
 def _booking_details(payment):
+    if payment.hall_booking_id:
+        booking = payment.hall_booking
+        slot = booking.slot
+        return {
+            "booking_type": "wedding_hall", "booking_id": booking.pk,
+            "hotel_name": booking.hall.hotel.name, "hall_booking_id": booking.pk,
+            "hall_name": booking.hall.title, "event_type": booking.event_type,
+            "expected_guests": booking.expected_guests, "waterpark_booking_id": None,
+            "waterpark_reference": None, "package_name": None, "ticket_count": None,
+            "slot_date": slot.date, "slot_start_time": slot.start_time, "slot_end_time": slot.end_time,
+        }
     if payment.waterpark_booking_id:
         booking = payment.waterpark_booking
         slot = booking.slot
         return {
-            "booking_type": "waterpark",
-            "booking_id": booking.pk,
-            "hotel_name": None,
-            "waterpark_booking_id": booking.pk,
-            "waterpark_reference": str(booking.reference),
-            "package_name": booking.package.name,
-            "ticket_count": booking.ticket_count,
-            "slot_date": slot.date,
-            "slot_start_time": slot.start_time,
-            "slot_end_time": slot.end_time,
+            "booking_type": "waterpark", "booking_id": booking.pk, "hotel_name": None,
+            "waterpark_booking_id": booking.pk, "waterpark_reference": str(booking.reference),
+            "package_name": booking.package.name, "ticket_count": booking.ticket_count,
+            "slot_date": slot.date, "slot_start_time": slot.start_time, "slot_end_time": slot.end_time,
         }
-
     booking = payment.booking
     return {
-        "booking_type": "hotel",
-        "booking_id": booking.pk,
-        "hotel_name": booking.hotel.name,
-        "waterpark_booking_id": None,
-        "waterpark_reference": None,
-        "package_name": None,
-        "ticket_count": None,
-        "slot_date": None,
-        "slot_start_time": None,
-        "slot_end_time": None,
+        "booking_type": "hotel", "booking_id": booking.pk, "hotel_name": booking.hotel.name,
+        "waterpark_booking_id": None, "waterpark_reference": None, "package_name": None,
+        "ticket_count": None, "slot_date": None, "slot_start_time": None, "slot_end_time": None,
     }
-
-
-
-RESERVED_REFUND_STATUSES = [
-    "pending",
-    "approved",
-    "processing",
-    "succeeded",
-]
-
 
 @api_view(["GET", "POST"])
 @permission_classes([IsAuthenticated])
@@ -71,6 +61,8 @@ def refund_requests(request):
             "payment__waterpark_booking",
             "payment__waterpark_booking__package",
             "payment__waterpark_booking__slot",
+            "payment__hall_booking", "payment__hall_booking__hall__hotel",
+            "payment__hall_booking__slot",
             "requester",
             "reviewed_by",
         )
@@ -78,7 +70,7 @@ def refund_requests(request):
         user = request.user
 
         if not (user.is_staff or user.is_superuser):
-            access_filter = Q(requester=user) | Q(payment__booking__hotel__owner=user)
+            access_filter = Q(requester=user) | Q(payment__booking__hotel__owner=user) | Q(payment__hall_booking__hall__hotel__owner=user)
             if is_waterpark_manager(user):
                 access_filter |= Q(payment__waterpark_booking__isnull=False)
             queryset = queryset.filter(access_filter)
@@ -170,7 +162,9 @@ def refund_requests(request):
 
     try:
         with transaction.atomic():
-            payment = Payment.objects.select_related("booking", "waterpark_booking").select_for_update(of=("self",)).get(
+            payment = Payment.objects.select_related(
+                "booking", "waterpark_booking", "hall_booking"
+            ).select_for_update(of=("self",)).get(
                 pk=payment_id,
                 user=request.user,
             )
@@ -182,9 +176,8 @@ def refund_requests(request):
                 )
 
             related_booking = (
-                payment.waterpark_booking
-                if payment.waterpark_booking_id
-                else payment.booking
+                payment.hall_booking if payment.hall_booking_id
+                else (payment.waterpark_booking if payment.waterpark_booking_id else payment.booking)
             )
             if related_booking is None:
                 return Response(
@@ -278,12 +271,14 @@ def _owner_refund_queryset(user):
             "payment__waterpark_booking",
             "payment__waterpark_booking__package",
             "payment__waterpark_booking__slot",
+            "payment__hall_booking", "payment__hall_booking__hall__hotel",
+            "payment__hall_booking__slot",
             "requester",
             "reviewed_by",
         )
     if user.is_staff or user.is_superuser:
         return queryset
-    access_filter = Q(payment__booking__hotel__owner=user)
+    access_filter = Q(payment__booking__hotel__owner=user) | Q(payment__hall_booking__hall__hotel__owner=user)
     if is_waterpark_manager(user):
         access_filter |= Q(payment__waterpark_booking__isnull=False)
     return queryset.filter(access_filter)

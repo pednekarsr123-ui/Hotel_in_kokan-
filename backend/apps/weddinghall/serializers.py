@@ -30,7 +30,7 @@ class HallSlotSerializer(serializers.ModelSerializer):
         read_only_fields = ["is_booked"]
 
     def get_is_booked(self, obj):
-        return obj.bookings.filter(status__in=["pending", "approved"]).exists()
+        return obj.bookings.filter(status__in=["pending", "approved", "confirmed", "payment_review"]).exists()
 
     def validate(self, attrs):
         start_time = attrs.get("start_time", getattr(self.instance, "start_time", None))
@@ -49,8 +49,15 @@ class HallBookingSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = HallBooking
-        fields = ["id", "slot", "slot_details", "event_type", "expected_guests", "customer_notes", "status", "decision_note", "created_at", "customer_email"]
-        read_only_fields = ["status", "decision_note", "created_at", "customer_email"]
+        fields = [
+            "id", "slot", "slot_details", "event_type", "expected_guests",
+            "customer_notes", "status", "decision_note", "approved_amount",
+            "payment_expires_at", "created_at", "customer_email",
+        ]
+        read_only_fields = [
+            "status", "decision_note", "approved_amount", "payment_expires_at",
+            "created_at", "customer_email",
+        ]
 
 
 class HallProfileSerializer(serializers.ModelSerializer):

@@ -32,6 +32,12 @@ class PaymentHistorySerializer(serializers.ModelSerializer):
     slot_start_time = serializers.SerializerMethodField()
     slot_end_time = serializers.SerializerMethodField()
     ticket_count = serializers.SerializerMethodField()
+    hall_booking_id = serializers.SerializerMethodField()
+    hall_name = serializers.SerializerMethodField()
+    hall_event_type = serializers.SerializerMethodField()
+    hall_visit_date = serializers.SerializerMethodField()
+    hall_slot_start = serializers.SerializerMethodField()
+    hall_slot_end = serializers.SerializerMethodField()
 
     class Meta:
         model = Payment
@@ -39,13 +45,17 @@ class PaymentHistorySerializer(serializers.ModelSerializer):
             "id", "booking_type", "booking_id", "hotel_name", "room_name",
             "check_in", "check_out", "waterpark_booking_id",
             "waterpark_reference", "package_name", "visit_date",
-            "slot_start_time", "slot_end_time", "ticket_count", "provider",
+            "slot_start_time", "slot_end_time", "ticket_count",
+            "hall_booking_id", "hall_name", "hall_event_type", "hall_visit_date",
+            "hall_slot_start", "hall_slot_end", "provider_account", "provider_mode", "provider",
             "provider_order_id", "provider_payment_id", "amount", "currency",
             "status", "method", "created_at", "paid_at",
         ]
         read_only_fields = fields
 
     def get_booking_type(self, obj):
+        if obj.hall_booking_id:
+            return "wedding_hall"
         return "waterpark" if obj.waterpark_booking_id else "hotel"
 
     def get_booking_id(self, obj):
@@ -84,6 +94,24 @@ class PaymentHistorySerializer(serializers.ModelSerializer):
     def get_ticket_count(self, obj):
         return obj.waterpark_booking.ticket_count if obj.waterpark_booking_id else None
 
+    def get_hall_booking_id(self, obj):
+        return obj.hall_booking_id
+
+    def get_hall_name(self, obj):
+        return obj.hall_booking.hall.title if obj.hall_booking_id else None
+
+    def get_hall_event_type(self, obj):
+        return obj.hall_booking.event_type if obj.hall_booking_id else None
+
+    def get_hall_visit_date(self, obj):
+        return obj.hall_booking.slot.date if obj.hall_booking_id else None
+
+    def get_hall_slot_start(self, obj):
+        return obj.hall_booking.slot.start_time if obj.hall_booking_id else None
+
+    def get_hall_slot_end(self, obj):
+        return obj.hall_booking.slot.end_time if obj.hall_booking_id else None
+
 
 class PaymentHistoryView(generics.ListAPIView):
     serializer_class = PaymentHistorySerializer
@@ -96,10 +124,11 @@ class PaymentHistoryView(generics.ListAPIView):
             "booking", "booking__hotel", "booking__room", "user",
             "waterpark_booking", "waterpark_booking__package",
             "waterpark_booking__slot",
+            "hall_booking", "hall_booking__hall", "hall_booking__hall__hotel", "hall_booking__slot",
         )
 
         if not (user.is_staff or user.is_superuser):
-            access_filter = Q(user=user) | Q(booking__hotel__owner=user)
+            access_filter = Q(user=user) | Q(booking__hotel__owner=user) | Q(hall_booking__hall__hotel__owner=user)
             if is_waterpark_manager(user):
                 access_filter |= Q(waterpark_booking__isnull=False)
             queryset = queryset.filter(access_filter)
@@ -115,12 +144,15 @@ class PaymentHistoryView(generics.ListAPIView):
 
         booking_id = self.request.query_params.get("booking_id")
         waterpark_booking_id = self.request.query_params.get("waterpark_booking_id")
-        if booking_id and waterpark_booking_id:
+        hall_booking_id = self.request.query_params.get("hall_booking_id")
+        supplied_filters = [bool(x) for x in (booking_id, waterpark_booking_id, hall_booking_id)]
+        if sum(supplied_filters) > 1:
             raise ValidationError({"booking_id": "Filter by only one booking type at a time."})
 
         for parameter, value, field in (
             ("booking_id", booking_id, "booking_id"),
             ("waterpark_booking_id", waterpark_booking_id, "waterpark_booking_id"),
+            ("hall_booking_id", hall_booking_id, "hall_booking_id"),
         ):
             if value:
                 try:

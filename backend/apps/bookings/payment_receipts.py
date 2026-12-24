@@ -46,6 +46,10 @@ class PaymentReceiptPDFView(APIView):
                 "waterpark_booking",
                 "waterpark_booking__package",
                 "waterpark_booking__slot",
+                "hall_booking",
+                "hall_booking__hall",
+                "hall_booking__hall__hotel",
+                "hall_booking__slot",
                 "user",
             ),
             pk=payment_id
@@ -62,8 +66,12 @@ class PaymentReceiptPDFView(APIView):
         is_waterpark_manager_user = bool(
             payment.waterpark_booking_id and is_waterpark_manager(user)
         )
+        is_hall_owner = bool(
+            payment.hall_booking_id
+            and payment.hall_booking.hall.hotel.owner_id == user.id
+        )
 
-        if not (is_admin or is_customer or is_hotel_owner or is_waterpark_manager_user):
+        if not (is_admin or is_customer or is_hotel_owner or is_waterpark_manager_user or is_hall_owner):
             raise NotFound("Receipt not found.")
 
         receipt = PaymentReceipt.objects.filter(
@@ -178,7 +186,22 @@ class PaymentReceiptPDFView(APIView):
 
         story.append(Paragraph("Booking Details", section_style))
 
-        if data.get("booking_type") == "waterpark":
+        if data.get("booking_type") == "wedding_hall":
+            booking_rows = [
+                ["Hall Booking ID", safe(data.get("hall_booking_id"))],
+                ["Hotel", safe(data.get("hotel_name"))],
+                ["Venue", safe(data.get("hall_name"))],
+                ["Address", safe(data.get("hall_address"))],
+                ["Event", safe(data.get("event_type"))],
+                ["Guests", safe(data.get("expected_guests"))],
+                ["Date", safe(data.get("visit_date"))],
+                ["Time", f"{safe(data.get('slot_start'))} - {safe(data.get('slot_end'))}"],
+            ]
+            amount_rows = [
+                ["Approved Booking Amount", money(data.get("approved_amount"))],
+                ["Amount Paid", money(data.get("amount_paid"))],
+            ]
+        elif data.get("booking_type") == "waterpark":
             booking_rows = [
                 ["Booking Reference", safe(data.get("waterpark_booking_reference"))],
                 ["Experience", safe(data.get("package_name"))],

@@ -41,7 +41,9 @@ async function startPayment(booking, bookingType, onSuccess, onError) {
 
     const order = bookingType === "waterpark"
       ? await api.createWaterparkPaymentOrder(booking.id)
-      : await api.createPaymentOrder(booking.id);
+      : bookingType === "hall"
+        ? await api.createHallPaymentOrder(booking.id)
+        : await api.createPaymentOrder(booking.id);
 
     if (!order.key_id || !order.order_id || !order.payment_id || !order.amount || order.currency !== "INR") {
       throw new Error("Payment order information is incomplete.");
@@ -49,7 +51,9 @@ async function startPayment(booking, bookingType, onSuccess, onError) {
 
     const label = bookingType === "waterpark"
       ? `Waterpark booking ${booking.reference || `#${booking.id}`}`
-      : `Hotel booking #${booking.id}`;
+      : bookingType === "hall"
+        ? `Wedding hall booking #${booking.id}`
+        : `Hotel booking #${booking.id}`;
 
     const checkout = new window.Razorpay({
       key: order.key_id,
@@ -96,4 +100,8 @@ export function startBookingPayment(booking, onSuccess, onError) {
 
 export function startWaterparkPayment(booking, onSuccess, onError) {
   return startPayment(booking, "waterpark", onSuccess, onError);
+}
+
+export function startHallPayment(booking, onSuccess, onError) {
+  return startPayment(booking, "hall", onSuccess, onError);
 }

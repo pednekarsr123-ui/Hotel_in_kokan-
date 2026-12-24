@@ -78,6 +78,9 @@ class HallBooking(models.Model):
         APPROVED = "approved", "Approved"
         REJECTED = "rejected", "Rejected"
         CANCELLED = "cancelled", "Cancelled"
+        CONFIRMED = "confirmed", "Confirmed"
+        PAYMENT_REVIEW = "payment_review", "Payment Requires Review"
+        PAYMENT_EXPIRED = "payment_expired", "Payment Window Expired"
 
     hall = models.ForeignKey(HallProfile, on_delete=models.PROTECT, related_name="bookings")
     slot = models.ForeignKey(HallSlot, on_delete=models.PROTECT, related_name="bookings")
@@ -89,10 +92,16 @@ class HallBooking(models.Model):
     decision_note = models.TextField(blank=True)
     reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="reviewed_hall_bookings")
     reviewed_at = models.DateTimeField(null=True, blank=True)
+    approved_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    payment_expires_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ["-created_at"]
         constraints = [
-            models.UniqueConstraint(fields=["slot"], condition=Q(status__in=["pending", "approved"]), name="wh_one_active_booking_slot"),
+            models.UniqueConstraint(
+                fields=["slot"],
+                condition=Q(status__in=["pending", "approved", "confirmed", "payment_review"]),
+                name="wh_one_active_booking_slot",
+            ),
         ]
