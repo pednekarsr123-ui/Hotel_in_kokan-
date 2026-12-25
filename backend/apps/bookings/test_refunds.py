@@ -213,13 +213,38 @@ class RefundRequestAPITests(TestCase):
         self.assertEqual(len(response.data), 1)
         self.assertEqual(response.data[0]["payment_id"], self.payment.id)
 
+    def test_customer_refund_list_includes_completion_message_only_after_success(self):
+        refund = RefundRequest.objects.create(
+            payment=self.payment,
+            requester=self.customer,
+            amount=Decimal("1000.00"),
+            reason="Completed refund message test.",
+            status="succeeded",
+        )
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        matching = next(item for item in response.data if item["id"] == refund.pk)
+        self.assertEqual(
+            matching["completion_message"],
+            "Amount will be credited to your bank account within 5–7 working days "
+            "after the refund has processed.",
+        )
+
+        refund.status = "processing"
+        refund.save(update_fields=["status"])
+        response = self.client.get(self.url)
+        matching = next(item for item in response.data if item["id"] == refund.pk)
+        self.assertEqual(matching["completion_message"], "")
+
     def test_hotel_owner_can_see_refunds_for_owned_hotel(self):
         RefundRequest.objects.create(
             payment=self.payment,
             requester=self.customer,
             amount=Decimal("1000.00"),
             reason="Testing hotel owner refund visibility.",
-            status="pending",
+            status="succeeded",
         )
 
         self.client.force_authenticate(self.owner)
@@ -229,6 +254,11 @@ class RefundRequestAPITests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.data), 1)
         self.assertEqual(response.data[0]["hotel_name"], self.hotel.name)
+        self.assertEqual(
+            response.data[0]["completion_message"],
+            "Amount will be credited to your bank account within 5–7 working days "
+            "after the refund has processed.",
+        )
 
     def test_other_hotel_owner_cannot_see_refunds(self):
         RefundRequest.objects.create(

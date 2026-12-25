@@ -1435,6 +1435,12 @@ export default function OwnerDashboard() {
                     <p><strong>Reason:</strong> {refund.reason}</p>
                     {refund.review_notes ? <p><strong>Review notes:</strong> {refund.review_notes}</p> : null}
                     <p><strong>Requested:</strong> {formatDateTime(refund.requested_at)}</p>
+                    {refund.status === "succeeded" && refund.completion_message ? (
+                      <div className="owner-refund-success" role="status">
+                        <strong>Refund processed</strong>
+                        <p>{refund.completion_message}</p>
+                      </div>
+                    ) : null}
                     {refund.provider_refund_id ? (
                       <p><strong>Razorpay Refund ID:</strong> {refund.provider_refund_id}</p>
                     ) : null}

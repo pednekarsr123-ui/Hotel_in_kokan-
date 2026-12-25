@@ -130,10 +130,16 @@ class RefundWebhookTests(TestCase):
         self.payment.refresh_from_db()
         self.assertEqual(self.refund.status, "succeeded")
         self.assertEqual(self.payment.status, "refunded")
-        self.assertTrue(Notification.objects.filter(
+        notification = Notification.objects.get(
             recipient=self.customer,
             notification_type="refund_succeeded",
-        ).exists())
+        )
+        self.assertEqual(notification.title, "Refund processed")
+        self.assertEqual(
+            notification.message,
+            "Amount will be credited to your bank account within 5–7 working days "
+            "after the refund has processed.",
+        )
 
     def test_refund_processed_event_marks_full_payment_refunded(self):
         self.refund.status = "processing"
@@ -144,10 +150,16 @@ class RefundWebhookTests(TestCase):
         self.payment.refresh_from_db()
         self.assertEqual(self.refund.status, "succeeded")
         self.assertEqual(self.payment.status, "refunded")
-        self.assertTrue(Notification.objects.filter(
+        notification = Notification.objects.get(
             recipient=self.customer,
             notification_type="refund_succeeded",
-        ).exists())
+        )
+        self.assertEqual(notification.title, "Refund processed")
+        self.assertEqual(
+            notification.message,
+            "Amount will be credited to your bank account within 5–7 working days "
+            "after the refund has processed.",
+        )
 
     def test_refund_failed_event_marks_failed_without_marking_payment_refunded(self):
         self.refund.status = "processing"

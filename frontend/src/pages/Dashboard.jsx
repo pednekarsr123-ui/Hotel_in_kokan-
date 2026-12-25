@@ -764,6 +764,12 @@ export default function Dashboard() {
                     </div>
                   </div>
                   <p className="dashboard-refund-reason">{refund.reason}</p>
+                  {refund.status === "succeeded" && refund.completion_message && (
+                    <div className="dashboard-refund-success" role="status">
+                      <strong>Refund processed</strong>
+                      <p>{refund.completion_message}</p>
+                    </div>
+                  )}
                   {refund.review_notes && (
                     <div className="dashboard-refund-notes">
                       <strong>Review notes</strong>

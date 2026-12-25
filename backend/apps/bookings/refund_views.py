@@ -16,7 +16,11 @@ from django.utils import timezone
 from .models import Payment, RefundRequest
 from apps.waterpark.permissions import is_waterpark_manager
 from .visibility import hidden_record_ids
-from .refund_utils import submit_or_refresh_provider_refund, RefundProcessingError
+from .refund_utils import (
+    REFUND_SUCCESS_MESSAGE,
+    submit_or_refresh_provider_refund,
+    RefundProcessingError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +95,9 @@ def refund_requests(request):
                 "amount": str(refund.amount),
                 "reason": refund.reason,
                 "status": refund.status,
+                "completion_message": (
+                    REFUND_SUCCESS_MESSAGE if refund.status == "succeeded" else ""
+                ),
                 "provider_refund_id": refund.provider_refund_id,
                 "review_notes": refund.review_notes,
                 "requested_at": refund.requested_at,
@@ -292,6 +299,9 @@ def _refund_payload(refund):
         "amount": str(refund.amount),
         "reason": refund.reason,
         "status": refund.status,
+        "completion_message": (
+            REFUND_SUCCESS_MESSAGE if refund.status == "succeeded" else ""
+        ),
         "review_notes": refund.review_notes,
         "requested_at": refund.requested_at,
         "reviewed_at": refund.reviewed_at,

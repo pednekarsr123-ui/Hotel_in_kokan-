@@ -11,7 +11,7 @@ from django.utils import timezone
 from apps.accounts.models import User
 from apps.hotels.models import Hotel, Room
 
-from .models import Booking, Payment, RefundRequest
+from .models import Booking, Notification, Payment, RefundRequest
 from .refund_utils import (
     RefundProcessingError,
     get_refund_amount_paise,
@@ -123,6 +123,10 @@ class RefundProcessingTests(TestCase):
         refund = submit_or_refresh_provider_refund(self.refund)
 
         self.assertEqual(refund.status, "processing")
+        self.assertFalse(Notification.objects.filter(
+            recipient=self.customer,
+            notification_type="refund_succeeded",
+        ).exists())
         self.assertEqual(
             refund.provider_refund_id,
             "rfnd_test_123",
@@ -161,6 +165,17 @@ class RefundProcessingTests(TestCase):
 
         self.assertEqual(refund.status, "succeeded")
         self.assertIsNotNone(refund.processed_at)
+
+        notification = Notification.objects.get(
+            recipient=self.customer,
+            notification_type="refund_succeeded",
+        )
+        self.assertEqual(notification.title, "Refund processed")
+        self.assertEqual(
+            notification.message,
+            "Amount will be credited to your bank account within 5–7 working days "
+            "after the refund has processed.",
+        )
 
         self.payment.refresh_from_db()
 

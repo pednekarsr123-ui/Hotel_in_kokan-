@@ -14,6 +14,12 @@ from .payment_utils import (
 )
 
 
+REFUND_SUCCESS_MESSAGE = (
+    "Amount will be credited to your bank account within 5–7 working days "
+    "after the refund has processed."
+)
+
+
 class RefundProcessingError(Exception):
     """Raised when a provider refund cannot be safely processed."""
 
@@ -248,8 +254,8 @@ def update_refund_from_provider(refund, provider_data):
                 ),
                 "succeeded": (
                     "refund_succeeded",
-                    "Refund completed",
-                    f"Your refund request #{current.pk} has been processed by the payment provider.",
+                    "Refund processed",
+                    REFUND_SUCCESS_MESSAGE,
                 ),
                 "failed": (
                     "refund_failed",

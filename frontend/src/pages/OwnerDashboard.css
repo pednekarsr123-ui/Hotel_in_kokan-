@@ -1434,6 +1434,16 @@
 }
 .owner-refund-details p { margin: 0; overflow-wrap: anywhere; }
 .owner-refund-details strong { color: #294735; }
+.owner-refund-success {
+  margin-top: 9px;
+  padding: 13px 15px;
+  border: 1px solid #cfe2cf;
+  border-radius: 8px;
+  background: #f0f7ef;
+  color: #315b39;
+}
+.owner-refund-success strong { display: block; color: #315b39; font-size: 13px; }
+.owner-refund-success p { margin: 6px 0 0; line-height: 1.6; overflow-wrap: anywhere; }
 .owner-refund-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .owner-refund-actions button { min-height: 38px; padding: 0 15px; }
 .owner-refund-actions button:disabled { opacity: .6; cursor: not-allowed; }
