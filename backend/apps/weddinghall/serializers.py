@@ -46,17 +46,20 @@ class HallSlotSerializer(serializers.ModelSerializer):
 class HallBookingSerializer(serializers.ModelSerializer):
     slot_details = HallSlotSerializer(source="slot", read_only=True)
     customer_email = serializers.EmailField(source="customer.email", read_only=True)
+    advance_amount = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
+    balance_amount = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
 
     class Meta:
         model = HallBooking
         fields = [
             "id", "slot", "slot_details", "event_type", "expected_guests",
             "customer_notes", "status", "decision_note", "approved_amount",
-            "payment_expires_at", "created_at", "customer_email",
+            "advance_amount", "balance_amount", "payment_expires_at",
+            "created_at", "customer_email",
         ]
         read_only_fields = [
-            "status", "decision_note", "approved_amount", "payment_expires_at",
-            "created_at", "customer_email",
+            "status", "decision_note", "approved_amount", "advance_amount",
+            "balance_amount", "payment_expires_at", "created_at", "customer_email",
         ]
 
 

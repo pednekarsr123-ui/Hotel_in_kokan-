@@ -2,6 +2,7 @@ from django.conf import settings
 from django.core.validators import MinValueValidator, MaxValueValidator
 from django.db import models
 from django.db.models import Q, F
+from decimal import Decimal, ROUND_HALF_UP
 from apps.hotels.models import Hotel
 
 
@@ -29,7 +30,6 @@ class HallImage(models.Model):
     caption = models.CharField(max_length=255, blank=True)
     display_order = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
-
     class Meta:
         ordering = ["display_order", "-created_at"]
 
@@ -95,6 +95,23 @@ class HallBooking(models.Model):
     approved_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     payment_expires_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+
+    @property
+    def advance_amount(self):
+        """The fixed 50% advance calculated from the owner-approved total."""
+        if self.approved_amount is None:
+            return None
+        return (self.approved_amount * Decimal("0.50")).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+
+    @property
+    def balance_amount(self):
+        """The remaining 50% after the required advance."""
+        if self.approved_amount is None:
+            return None
+        return self.approved_amount - self.advance_amount
+
 
     class Meta:
         ordering = ["-created_at"]

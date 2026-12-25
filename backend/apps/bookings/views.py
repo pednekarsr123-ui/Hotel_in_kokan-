@@ -458,7 +458,8 @@ class BookingViewSet(viewsets.ModelViewSet):
             protected_payment_statuses = [
                 "authorized",
                 "captured",
-                "late_paid_review"
+                "late_paid_review",
+                "amount_mismatch_review",
             ]
 
             protected_payments = list(

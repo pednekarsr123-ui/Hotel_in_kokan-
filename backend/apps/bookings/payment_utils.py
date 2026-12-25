@@ -307,7 +307,10 @@ def create_payment_receipt(payment, booking=None, waterpark_booking=None, hall_b
             "event_type": hall_booking.event_type, "expected_guests": hall_booking.expected_guests,
             "visit_date": slot.date.isoformat(), "slot_start": slot.start_time.isoformat(),
             "slot_end": slot.end_time.isoformat(), "approved_amount": str(hall_booking.approved_amount),
-            "booking_total": str(hall_booking.approved_amount), "amount_paid": str(payment.amount),
+            "booking_total": str(hall_booking.approved_amount),
+            "advance_amount": str(hall_booking.advance_amount),
+            "balance_amount": str(hall_booking.balance_amount),
+            "amount_paid": str(payment.amount),
             "provider": payment.provider, "provider_order_id": payment.provider_order_id or "",
             "provider_payment_id": payment.provider_payment_id or "", "payment_status": payment.status,
             "currency": payment.currency, "payment_method": payment.method or "Not provided",
@@ -350,7 +353,7 @@ def confirm_captured_payment(payment, provider_data):
                 hall_booking=hall_booking,
             )
             return payment
-        if payment.status in ("refunded", "late_paid_review"):
+        if payment.status in ("refunded", "late_paid_review", "amount_mismatch_review"):
             return payment
 
         expected_paise = int((payment.amount * Decimal("100")).quantize(Decimal("1")))
@@ -361,10 +364,77 @@ def confirm_captured_payment(payment, provider_data):
             raise ValueError("Payment has not been captured.")
         if provider_data.get("order_id") != payment.provider_order_id:
             raise ValueError("Payment order does not match.")
-        if int(provider_data.get("amount", -1)) != expected_paise:
-            raise ValueError("Payment amount does not match.")
-        if provider_data.get("currency") != "INR":
-            raise ValueError("Payment currency does not match.")
+
+        raw_amount = provider_data.get("amount")
+        try:
+            actual_paise = int(raw_amount)
+            actual_amount = (Decimal(actual_paise) / Decimal("100")).quantize(Decimal("0.01"))
+        except (TypeError, ValueError, ArithmeticError):
+            actual_paise = None
+            actual_amount = None
+        actual_currency = str(provider_data.get("currency") or "")[:3]
+        amount_matches = actual_paise == expected_paise
+        currency_matches = actual_currency == payment.currency == "INR"
+
+        if not amount_matches or not currency_matches:
+            # Razorpay confirms that money was captured, but it does not match
+            # the order's expected INR amount. Preserve the expected amount
+            # for refunds/accounting and record the provider's actual capture
+            # separately. Never confirm inventory or issue a normal receipt.
+            payment.provider_payment_id = provider_payment_id
+            payment.captured_amount = actual_amount
+            payment.captured_currency = actual_currency
+            payment.method = str(provider_data.get("method", ""))[:40]
+            payment.paid_at = timezone.now()
+            payment.status = "amount_mismatch_review"
+            mismatch_reason = (
+                "amount and currency" if not amount_matches and not currency_matches
+                else ("amount" if not amount_matches else "currency")
+            )
+            if booking is not None:
+                customer, owner = booking.user, booking.hotel.owner
+                notification_kwargs = {"booking": booking}
+            elif waterpark_booking is not None:
+                customer = waterpark_booking.customer
+                owner_hotel = Hotel.objects.select_related("owner").filter(
+                    slug="konkan-kinara-shiroda"
+                ).first()
+                owner = owner_hotel.owner if owner_hotel and owner_hotel.owner_id else None
+                notification_kwargs = {"waterpark_booking": waterpark_booking}
+            else:
+                customer = hall_booking.customer
+                owner = hall_booking.hall.hotel.owner
+                notification_kwargs = {"hall_booking": hall_booking}
+
+            message = (
+                f"A captured payment for this request does not match the expected "
+                f"order {mismatch_reason}. The booking is not confirmed; support "
+                f"and the merchant must review the payment."
+            )
+            Notification.objects.create(
+                recipient=customer,
+                notification_type="payment_review",
+                title="Captured Payment Requires Review",
+                message=message,
+                **notification_kwargs,
+            )
+            if owner is not None:
+                Notification.objects.create(
+                    recipient=owner,
+                    notification_type="payment_review",
+                    title="Captured Payment Amount Requires Review",
+                    message=(
+                        f"Payment #{payment.pk} for this request was captured with "
+                        f"a mismatched {mismatch_reason}. Review it in the owner "
+                        f"dashboard. The request was not confirmed."
+                    ),
+                    **notification_kwargs,
+                )
+            payment.save(update_fields=[
+                "provider_payment_id", "captured_amount", "captured_currency",
+                "method", "paid_at", "status",
+            ])
+            return payment
 
         payment.provider_payment_id = provider_payment_id
         payment.method = str(provider_data.get("method", ""))[:40]
@@ -441,7 +511,8 @@ def confirm_captured_payment(payment, provider_data):
                 and hall_booking.payment_expires_at is not None
                 and hall_booking.payment_expires_at > timezone.now()
                 and hall_booking.approved_amount is not None
-                and hall_booking.approved_amount == payment.amount
+                and hall_booking.advance_amount is not None
+                and hall_booking.advance_amount == payment.amount
             )
             if valid:
                 payment.status = "captured"

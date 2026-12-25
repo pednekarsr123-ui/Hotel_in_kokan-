@@ -82,12 +82,12 @@ async function startPayment(booking, bookingType, onSuccess, onError) {
         }
       },
       modal: {
-        ondismiss: () => reportError("Payment window closed. Your booking hold remains subject to its expiry time."),
+        ondismiss: () => reportError("Payment window closed. Your booking request is unchanged. You can retry before its existing payment deadline."),
       },
       theme: { color: "#b68b50" },
     });
 
-    checkout.on("payment.failed", () => reportError("Payment was not completed. Please try again."));
+    checkout.on("payment.failed", () => reportError("Payment was not completed. Your booking request has not been cancelled. Retry the same required amount before the existing payment deadline."));
     checkout.open();
   } catch (error) {
     reportError(error.message || "Unable to start payment.");

@@ -106,6 +106,10 @@ class WeddingHallPaymentWorkflowTests(TestCase):
         booking.refresh_from_db()
         self.assertEqual(booking.status, HallBooking.Status.APPROVED)
         self.assertEqual(booking.approved_amount, Decimal("50000.00"))
+        self.assertEqual(booking.advance_amount, Decimal("25000.00"))
+        self.assertEqual(booking.balance_amount, Decimal("25000.00"))
+        self.assertEqual(response.data["advance_amount"], "25000.00")
+        self.assertEqual(response.data["balance_amount"], "25000.00")
         self.assertIsNotNone(booking.payment_expires_at)
 
     @override_settings(
@@ -117,7 +121,7 @@ class WeddingHallPaymentWorkflowTests(TestCase):
         booking = self.make_approved_booking()
         mock_create_order.return_value = {
             "id": "order_rajgad_fixture",
-            "amount": 5000000,
+            "amount": 2500000,
             "currency": "INR",
         }
         self.client.force_authenticate(self.customer)
@@ -131,13 +135,29 @@ class WeddingHallPaymentWorkflowTests(TestCase):
         payment = Payment.objects.get(hall_booking=booking)
         self.assertEqual(payment.provider_account, "rajgad")
         self.assertEqual(payment.provider_mode, "test")
+        self.assertEqual(payment.amount, Decimal("25000.00"))
+        self.assertEqual(response.data["amount"], 2500000)
+        original_deadline = booking.payment_expires_at
+        retry_response = self.client.post(
+            "/api/payments/create-order/",
+            {"hall_booking_id": booking.pk},
+            format="json",
+        )
+        self.assertEqual(retry_response.status_code, 200)
+        self.assertEqual(retry_response.data["order_id"], response.data["order_id"])
+        self.assertEqual(Payment.objects.filter(hall_booking=booking).count(), 1)
+        booking.refresh_from_db()
+        self.assertEqual(booking.payment_expires_at, original_deadline)
+        mock_create_order.assert_called_once()
+        self.assertEqual(payment.amount, Decimal("25000.00"))
+        self.assertEqual(response.data["amount"], 2500000)
 
     def test_captured_hall_payment_confirms_booking_and_creates_receipt(self):
         booking = self.make_approved_booking()
         payment = Payment.objects.create(
             hall_booking=booking,
             user=self.customer,
-            amount=Decimal("50000.00"),
+            amount=Decimal("25000.00"),
             currency="INR",
             provider_account="rajgad",
             provider_mode="test",
@@ -146,7 +166,7 @@ class WeddingHallPaymentWorkflowTests(TestCase):
         result = confirm_captured_payment(payment, {
             "id": "pay_hall_capture",
             "order_id": "order_hall_capture",
-            "amount": 5000000,
+            "amount": 2500000,
             "currency": "INR",
             "status": "captured",
             "method": "upi",
@@ -156,3 +176,39 @@ class WeddingHallPaymentWorkflowTests(TestCase):
         self.assertEqual(result.status, "captured")
         self.assertEqual(booking.status, HallBooking.Status.CONFIRMED)
         self.assertTrue(PaymentReceipt.objects.filter(payment=payment).exists())
+
+    def test_underpaid_hall_capture_never_confirms_booking(self):
+        booking = self.make_approved_booking()
+        payment = Payment.objects.create(
+            hall_booking=booking,
+            user=self.customer,
+            amount=Decimal("25000.00"),
+            currency="INR",
+            provider_account="rajgad",
+            provider_mode="test",
+            provider_order_id="order_hall_underpaid",
+        )
+
+        result = confirm_captured_payment(payment, {
+            "id": "pay_hall_underpaid",
+            "order_id": "order_hall_underpaid",
+            "amount": 32000,
+            "currency": "INR",
+            "status": "captured",
+            "method": "upi",
+        })
+
+        booking.refresh_from_db()
+        payment.refresh_from_db()
+
+        self.assertEqual(result.status, "amount_mismatch_review")
+        self.assertEqual(payment.status, "amount_mismatch_review")
+        self.assertEqual(payment.amount, Decimal("25000.00"))
+        self.assertEqual(payment.captured_amount, Decimal("320.00"))
+        self.assertEqual(payment.captured_currency, "INR")
+        self.assertEqual(payment.provider_payment_id, "pay_hall_underpaid")
+
+        self.assertEqual(booking.status, HallBooking.Status.APPROVED)
+        self.assertFalse(
+            PaymentReceipt.objects.filter(payment=payment).exists()
+        )

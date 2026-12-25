@@ -14,7 +14,7 @@ from rest_framework.test import APIClient
 from apps.accounts.models import User
 from apps.hotels.models import Hotel, Room
 
-from .models import Booking, Payment, PaymentWebhookEvent
+from .models import Booking, Payment, PaymentWebhookEvent, Notification
 from .payment_utils import confirm_captured_payment
 
 
@@ -345,10 +345,45 @@ class PaymentPhaseSixTests(TestCase):
             format="json"
         )
 
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data["verified"])
+        self.assertEqual(response.data["status"], "amount_mismatch_review")
+        self.assertIn("booking is not confirmed", response.data["detail"].lower())
 
         self.booking.refresh_from_db()
+        payment.refresh_from_db()
         self.assertEqual(self.booking.status, "awaiting_payment")
+        self.assertEqual(payment.status, "amount_mismatch_review")
+        self.assertEqual(payment.amount, Decimal("6000.00"))
+        self.assertEqual(payment.captured_amount, Decimal("1.00"))
+        self.assertEqual(payment.captured_currency, "INR")
+        self.assertEqual(payment.provider_payment_id, "pay_test_123")
+        self.assertFalse(hasattr(payment, "digital_receipt"))
+        self.assertEqual(
+            Notification.objects.filter(
+                booking=self.booking,
+                notification_type="payment_review",
+            ).count(),
+            2,
+        )
+
+        retry_order = self.client.post(
+            "/api/payments/create-order/",
+            {"booking_id": self.booking.id},
+            format="json",
+        )
+        self.assertEqual(retry_order.status_code, 409)
+        self.assertIn("Do not create another payment", retry_order.data["detail"])
+
+        # A repeated verification is idempotent and does not duplicate alerts.
+        confirm_captured_payment(payment, provider_data)
+        self.assertEqual(
+            Notification.objects.filter(
+                booking=self.booking,
+                notification_type="payment_review",
+            ).count(),
+            2,
+        )
 
     @override_settings(
         RAZORPAY_TEST_MODE=True,
@@ -461,6 +496,62 @@ class PaymentPhaseSixTests(TestCase):
         self.assertTrue(
             PaymentWebhookEvent.objects.get(
                 provider_event_id="event_test_123"
+            ).processed
+        )
+
+    @override_settings(
+        RAZORPAY_TEST_MODE=True,
+        RAZORPAY_TEST_KEY_ID="rzp_test_example",
+        RAZORPAY_TEST_KEY_SECRET="test_secret",
+        RAZORPAY_KONKAN_TEST_KEY_ID="rzp_test_example",
+        RAZORPAY_KONKAN_TEST_KEY_SECRET="test_secret",
+        RAZORPAY_TEST_WEBHOOK_SECRET="webhook_secret",
+        RAZORPAY_KONKAN_TEST_WEBHOOK_SECRET="webhook_secret",
+    )
+    @patch("apps.bookings.payment_views.fetch_provider_payment")
+    def test_webhook_records_amount_mismatch_and_acknowledges_event(self, mock_fetch):
+        payment = self.make_payment()
+        provider_data = self.captured_provider_data()
+        provider_data["amount"] = 100
+        mock_fetch.return_value = provider_data
+
+        payload = {
+            "event": "payment.captured",
+            "payload": {
+                "payment": {
+                    "entity": {
+                        "id": "pay_test_123",
+                        "order_id": "order_test_123",
+                    }
+                }
+            }
+        }
+        body = json.dumps(payload).encode("utf-8")
+        signature = hmac.new(
+            b"webhook_secret", body, hashlib.sha256
+        ).hexdigest()
+        headers = {
+            "HTTP_X_RAZORPAY_SIGNATURE": signature,
+            "HTTP_X_RAZORPAY_EVENT_ID": "event_amount_mismatch_123",
+            "content_type": "application/json",
+        }
+
+        first = self.client.post("/api/payments/webhook/", data=body, **headers)
+        second = self.client.post("/api/payments/webhook/", data=body, **headers)
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(mock_fetch.call_count, 1)
+
+        payment.refresh_from_db()
+        self.booking.refresh_from_db()
+        self.assertEqual(payment.status, "amount_mismatch_review")
+        self.assertEqual(payment.amount, Decimal("6000.00"))
+        self.assertEqual(payment.captured_amount, Decimal("1.00"))
+        self.assertEqual(self.booking.status, "awaiting_payment")
+        self.assertTrue(
+            PaymentWebhookEvent.objects.get(
+                provider_event_id="event_amount_mismatch_123"
             ).processed
         )
 

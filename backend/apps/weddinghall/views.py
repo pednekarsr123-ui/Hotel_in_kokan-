@@ -280,8 +280,10 @@ class OwnerHallBookingDecisionView(APIView):
             )
             if decision == "approve":
                 decision_message += (
-                    f" Approved amount: INR {booking.approved_amount}. "
-                    "You can now pay from My hall booking requests. "
+                    f" Total approved amount: INR {booking.approved_amount}. "
+                    f"50% advance due now: INR {booking.advance_amount}. "
+                    f"Remaining balance: INR {booking.balance_amount}. "
+                    "You can pay the fixed advance from My hall booking requests. "
                     f"Payment deadline: {booking.payment_expires_at:%d %b %Y, %I:%M %p}."
                 )
             if booking.decision_note:

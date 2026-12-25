@@ -166,6 +166,7 @@ class Payment(models.Model):
         ("failed", "Failed"),
         ("refunded", "Refunded"),
         ("late_paid_review", "Late Payment Review"),
+        ("amount_mismatch_review", "Captured Amount Mismatch - Review Required"),
     ]
 
     booking = models.ForeignKey(
@@ -236,6 +237,20 @@ class Payment(models.Model):
     amount = models.DecimalField(
         max_digits=12,
         decimal_places=2
+    )
+
+    # Keep the expected order amount above unchanged; these fields record
+    # what the provider actually captured when the values do not match.
+    captured_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+    )
+
+    captured_currency = models.CharField(
+        max_length=3,
+        blank=True,
     )
 
     currency = models.CharField(

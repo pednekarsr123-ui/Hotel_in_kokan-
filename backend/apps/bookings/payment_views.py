@@ -96,12 +96,27 @@ def create_payment_order(request):
                         hall_booking.status = HallBooking.Status.PAYMENT_EXPIRED
                         hall_booking.save(update_fields=["status"])
                     return Response({"detail": "The approved hall payment window has expired. Contact the Rajgad Resort owner."}, status=400)
-                payable_amount = hall_booking.approved_amount
+                payable_amount = hall_booking.advance_amount
                 payment_lookup = {"hall_booking": hall_booking}
                 receipt_prefix = f"hall-{hall_booking.id}"
 
             if payable_amount is None or payable_amount < Decimal("1.00"):
                 return Response({"detail": "This booking does not have a valid payable amount."}, status=400)
+
+            if Payment.objects.filter(
+                **payment_lookup,
+                user=request.user,
+                status="amount_mismatch_review",
+            ).exists():
+                return Response(
+                    {
+                        "detail": (
+                            "A captured payment for this request needs merchant review. "
+                            "Do not create another payment; contact the merchant or support."
+                        )
+                    },
+                    status=409,
+                )
 
             provider_account = get_checkout_provider_account(
                 booking=booking, waterpark_booking=waterpark_booking, hall_booking=hall_booking
@@ -205,6 +220,17 @@ def verify_payment(request):
                 "verified": True,
                 "status": payment.status,
                 "detail": detail,
+            })
+
+        if payment.status == "amount_mismatch_review":
+            return Response({
+                "verified": True,
+                "status": payment.status,
+                "detail": (
+                    "The payment provider reports a captured payment, but its amount "
+                    "or currency does not match this order. The booking is not confirmed. "
+                    "The merchant must review it; do not pay again."
+                ),
             })
 
         if payment.status != "captured":

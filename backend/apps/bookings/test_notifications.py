@@ -279,6 +279,9 @@ class BookingNotificationTests(APITestCase):
     def test_owner_cannot_cancel_booking_with_authorized_payment(self):
         self.assert_payment_status_blocks_cancellation("authorized")
 
+    def test_owner_cannot_cancel_booking_with_captured_amount_mismatch(self):
+        self.assert_payment_status_blocks_cancellation("amount_mismatch_review")
+
     def test_expired_payment_hold_is_released(self):
         self.booking.status = "awaiting_payment"
         self.booking.hold_expires_at = timezone.now() - timedelta(minutes=1)
